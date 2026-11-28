@@ -1,0 +1,7 @@
+# build output
+dist/
+obj-*.res
+*.exe
+# test output
+tests/*.html
+tests/*.png

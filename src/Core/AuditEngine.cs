@@ -1,0 +1,569 @@
+// Platform-neutral audit engine: parses Security-log event XML, classifies file activity,
+// merges repeats, writes the HTML report and the CSV archive. No Windows-only APIs here.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Xml;
+
+namespace FileWitness
+{
+    public class AuditRecord
+    {
+        public int Id;
+        public long RecordId;
+        public DateTime Time;
+        public bool Failure;
+        public Dictionary<string, string> Data = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        public string Get(string key)
+        {
+            string v;
+            return Data.TryGetValue(key, out v) && v != null ? v : "";
+        }
+    }
+
+    public class ActivityRow
+    {
+        public DateTime Time;
+        public DateTime LastTime;
+        public string User = "";
+        public string Action = "";
+        public string ItemType = "File";
+        public string Path = "";
+        public string Ip = "";
+        public string Workstation = "";
+        public string Process = "";
+        public int Count = 1;
+        public string Details = "";
+
+        internal ulong Pid;
+        internal string Handle = "";
+        internal bool Confirmed;
+
+        public ActivityRow Clone() { return (ActivityRow)MemberwiseClone(); }
+    }
+
+    public static class Actions
+    {
+        public const string Opened = "Opened";
+        public const string OpenedForEdit = "Opened for edit";
+        public const string Modified = "Modified";
+        public const string Deleted = "Deleted";
+        public const string MovedRenamed = "Moved/Renamed";
+        public const string PermissionsChanged = "Permissions changed";
+        public const string OwnerChanged = "Owner changed";
+        public const string AccessDenied = "Access denied";
+        public const string FolderChanged = "Folder changed";
+        public const string FolderBrowsed = "Folder browsed";
+
+        public static readonly string[] All = {
+            Opened, OpenedForEdit, Modified, Deleted, MovedRenamed, PermissionsChanged, OwnerChanged, AccessDenied, FolderChanged, FolderBrowsed
+        };
+    }
+
+    public class ItemState
+    {
+        public bool Exists;
+        public bool IsFolder;
+        public DateTime? LastWrite;
+    }
+
+    public interface IItemStateProvider
+    {
+        ItemState Get(string path);
+    }
+
+    public class FileSystemItemStateProvider : IItemStateProvider
+    {
+        private readonly Dictionary<string, ItemState> _cache = new Dictionary<string, ItemState>(StringComparer.OrdinalIgnoreCase);
+
+        public ItemState Get(string path)
+        {
+            ItemState s;
+            if (_cache.TryGetValue(path, out s)) return s;
+            s = new ItemState();
+            try
+            {
+                if (Directory.Exists(path)) { s.Exists = true; s.IsFolder = true; s.LastWrite = Directory.GetLastWriteTime(path); }
+                else if (File.Exists(path)) { s.Exists = true; s.LastWrite = File.GetLastWriteTime(path); }
+            }
+            catch { }
+            _cache[path] = s;
+            return s;
+        }
+    }
+
+    public class AuditOptions
+    {
+        public bool IncludeNoise;
+        public bool IncludeFolderBrowse;
+        public int CollapseSeconds = 120;
+        public string UserFilter;
+        public string PathFilter;
+        public HashSet<string> ActionFilter;
+
+        public string[] NoiseFilePatterns = {
+            "~$*", "~*.tmp", "*.tmp", "~WRL*", "~WRD*", "~RF*.TMP", "Thumbs.db", "desktop.ini", "ehthumbs.db",
+            ".~lock.*#", "*.laccdb", "*.ldb", "*.crdownload", "*.partial", "*.part", ".DS_Store", "._*", "*.~*"
+        };
+        public string[] NoisePathPatterns = {
+            "*\\$RECYCLE.BIN*", "*\\System Volume Information*", "*\\DfsrPrivate*", "*\\~snapshot*"
+        };
+        public string[] NoiseAccounts = {
+            "SYSTEM", "LOCAL SERVICE", "NETWORK SERVICE", "ANONYMOUS LOGON", "DWM-*", "UMFD-*", "Window Manager*"
+        };
+        public string[] NoiseProcesses = {
+            "MsMpEng.exe", "NisSrv.exe", "SearchProtocolHost.exe", "SearchIndexer.exe", "TiWorker.exe",
+            "DFSRs.exe", "wbengine.exe", "vssvc.exe"
+        };
+    }
+
+    public static class Wildcard
+    {
+        private static readonly Dictionary<string, Regex> Cache = new Dictionary<string, Regex>();
+
+        public static bool IsMatch(string text, string pattern)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(pattern)) return false;
+            Regex rx;
+            lock (Cache)
+            {
+                if (!Cache.TryGetValue(pattern, out rx))
+                {
+                    string p = "^" + Regex.Escape(pattern).Replace("\\*", ".*").Replace("\\?", ".") + "$";
+                    rx = new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+                    Cache[pattern] = rx;
+                }
+            }
+            return rx.IsMatch(text);
+        }
+
+        public static bool AnyMatch(string text, IEnumerable<string> patterns)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            foreach (var p in patterns) if (IsMatch(text, p)) return true;
+            return false;
+        }
+    }
+
+    public static class Util
+    {
+        public static ulong Hex(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return 0;
+            var v = value.Trim();
+            if (v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) v = v.Substring(2);
+            ulong r;
+            return ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) ? r : 0;
+        }
+
+        public static string Leaf(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return "";
+            int i = path.LastIndexOf('\\');
+            return i >= 0 ? path.Substring(i + 1) : path;
+        }
+    }
+
+    public static class EventXml
+    {
+        public static AuditRecord Parse(string xml)
+        {
+            var doc = new XmlDocument();
+            doc.LoadXml(xml);
+            var r = new AuditRecord();
+            var sys = doc.SelectSingleNode("/*[local-name()='Event']/*[local-name()='System']");
+            if (sys != null)
+            {
+                var id = sys.SelectSingleNode("*[local-name()='EventID']");
+                if (id != null) r.Id = int.Parse(id.InnerText.Trim(), CultureInfo.InvariantCulture);
+                var rec = sys.SelectSingleNode("*[local-name()='EventRecordID']");
+                if (rec != null) r.RecordId = long.Parse(rec.InnerText.Trim(), CultureInfo.InvariantCulture);
+                var tc = sys.SelectSingleNode("*[local-name()='TimeCreated']") as XmlElement;
+                if (tc != null) r.Time = DateTimeOffset.Parse(tc.GetAttribute("SystemTime"), CultureInfo.InvariantCulture).LocalDateTime;
+                var kw = sys.SelectSingleNode("*[local-name()='Keywords']");
+                if (kw != null) r.Failure = (Util.Hex(kw.InnerText) & 0x10000000000000UL) != 0;
+            }
+            foreach (XmlElement d in doc.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']"))
+                r.Data[d.GetAttribute("Name")] = d.InnerText;
+            return r;
+        }
+    }
+
+    public class Classifier
+    {
+        private const ulong ReadData = 0x1, WriteData = 0x2, AppendData = 0x4, Delete = 0x10000, WriteDac = 0x40000, WriteOwner = 0x80000;
+        private const string Smb = "Network share (SMB)";
+        private readonly AuditOptions _o;
+        private readonly IItemStateProvider _items;
+
+        public Classifier(AuditOptions options, IItemStateProvider items) { _o = options; _items = items; }
+
+        private class Logon { public string Ip; public string Ws; }
+
+        private static string AccessNames(ulong m)
+        {
+            var n = new List<string>();
+            if ((m & 0x1) != 0) n.Add("Read");
+            if ((m & 0x2) != 0) n.Add("Write");
+            if ((m & 0x4) != 0) n.Add("Append");
+            if ((m & 0x10000) != 0) n.Add("Delete");
+            if ((m & 0x40000) != 0) n.Add("ChangePermissions");
+            if ((m & 0x80000) != 0) n.Add("TakeOwnership");
+            if (n.Count == 0) n.Add("0x" + m.ToString("X"));
+            return string.Join(", ", n);
+        }
+
+        private bool IsNoiseAccount(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name == "-") return true;
+            if (name.EndsWith("$")) return true;
+            return Wildcard.AnyMatch(name, _o.NoiseAccounts);
+        }
+
+        private ActivityRow NewRow(AuditRecord r, string action, string details, Dictionary<string, Logon> logons)
+        {
+            string lid = r.Get("SubjectLogonId");
+            Logon lg;
+            string ip = "", ws = "";
+            if (lid.Length > 0 && logons.TryGetValue(lid, out lg)) { ip = lg.Ip; ws = lg.Ws; }
+            string procName = r.Get("ProcessName");
+            ulong pid = Util.Hex(r.Get("ProcessId"));
+            string proc = (pid == 4 || procName.Length == 0 || procName == "-") ? Smb : Util.Leaf(procName);
+            if (ip.Length == 0 && proc != Smb) ip = "Local (on server)";
+            return new ActivityRow
+            {
+                Time = r.Time, LastTime = r.Time,
+                User = r.Get("SubjectDomainName") + "\\" + r.Get("SubjectUserName"),
+                Action = action, Path = r.Get("ObjectName"), Ip = ip, Workstation = ws, Process = proc,
+                Details = details, Pid = pid, Handle = r.Get("HandleId")
+            };
+        }
+
+        public List<ActivityRow> Classify(IEnumerable<AuditRecord> records)
+        {
+            var logons = new Dictionary<string, Logon>(StringComparer.OrdinalIgnoreCase);
+            var pending = new Dictionary<string, ActivityRow>(StringComparer.OrdinalIgnoreCase);
+            var rows = new List<ActivityRow>();
+
+            foreach (var r in records.OrderBy(x => x.RecordId))
+            {
+                if (r.Id == 4624)
+                {
+                    string ip = r.Get("IpAddress");
+                    if (ip == "-" || ip == "::1" || ip == "127.0.0.1") ip = "";
+                    if (ip.StartsWith("::ffff:", StringComparison.OrdinalIgnoreCase)) ip = ip.Substring(7);
+                    string ws = r.Get("WorkstationName"); if (ws == "-") ws = "";
+                    string lid = r.Get("TargetLogonId");
+                    if (lid.Length > 0) logons[lid] = new Logon { Ip = ip, Ws = ws };
+                    continue;
+                }
+                if (r.Id == 4660)
+                {
+                    string key = Util.Hex(r.Get("ProcessId")) + "|" + r.Get("HandleId");
+                    ActivityRow p;
+                    if (pending.TryGetValue(key, out p)) { p.Confirmed = true; pending.Remove(key); }
+                    continue;
+                }
+
+                string path = r.Get("ObjectName");
+                string otype = r.Get("ObjectType");
+                if (path.Length == 0 || (otype.Length > 0 && otype != "File")) continue;
+                bool noise = IsNoiseAccount(r.Get("SubjectUserName"))
+                             || Wildcard.AnyMatch(Util.Leaf(path), _o.NoiseFilePatterns)
+                             || Wildcard.AnyMatch(path, _o.NoisePathPatterns)
+                             || Wildcard.AnyMatch(Util.Leaf(r.Get("ProcessName")), _o.NoiseProcesses);
+                if (noise && !_o.IncludeNoise) continue;
+
+                ulong mask = Util.Hex(r.Get("AccessMask"));
+                if (r.Id == 4670)
+                {
+                    rows.Add(NewRow(r, Actions.PermissionsChanged, "Old: " + r.Get("OldSd") + "  New: " + r.Get("NewSd"), logons));
+                }
+                else if (r.Id == 4656)
+                {
+                    if (r.Failure) rows.Add(NewRow(r, Actions.AccessDenied, "Requested: " + AccessNames(mask), logons));
+                }
+                else if (r.Id == 4663)
+                {
+                    if ((mask & WriteOwner) != 0) rows.Add(NewRow(r, Actions.OwnerChanged, "Took ownership", logons));
+                    else if ((mask & WriteDac) != 0) rows.Add(NewRow(r, Actions.PermissionsChanged, "Opened with change-permissions access", logons));
+                    else if ((mask & Delete) != 0)
+                    {
+                        var row = NewRow(r, Actions.Deleted, "", logons);
+                        pending[row.Pid + "|" + row.Handle] = row;
+                        rows.Add(row);
+                    }
+                    else if ((mask & (WriteData | AppendData)) != 0) rows.Add(NewRow(r, Actions.OpenedForEdit, "Opened with write access", logons));
+                    else if ((mask & ReadData) != 0) rows.Add(NewRow(r, Actions.Opened, "", logons));
+                }
+            }
+
+            // Second pass: deletes vs renames vs Office-style saves, folders, confirmed modifications
+            foreach (var row in rows)
+            {
+                var st = _items.Get(row.Path);
+                if (st.IsFolder) row.ItemType = "Folder";
+                switch (row.Action)
+                {
+                    case Actions.Deleted:
+                        if (row.Confirmed) row.Details = "Deleted (delete confirmed by event 4660)";
+                        else if (st.Exists && !st.IsFolder) { row.Action = Actions.Modified; row.Details = "Saved - file replaced by the application (Office-style save)"; }
+                        else if (st.Exists) { row.Action = Actions.MovedRenamed; row.Details = "Folder opened with delete access (rename/move attempt)"; }
+                        else { row.Action = Actions.MovedRenamed; row.Details = "No longer at this path: moved, renamed, or deleted to Recycle Bin"; }
+                        break;
+                    case Actions.OpenedForEdit:
+                        if (st.IsFolder) { row.Action = Actions.FolderChanged; row.Details = "File or subfolder created inside"; }
+                        else if (st.LastWrite.HasValue && st.LastWrite.Value >= row.Time.AddSeconds(-2) && st.LastWrite.Value <= row.Time.AddSeconds(_o.CollapseSeconds + 5))
+                        { row.Action = Actions.Modified; row.Details = "Written - file modified time matches"; }
+                        break;
+                    case Actions.Opened:
+                        if (st.IsFolder) { row.Action = Actions.FolderBrowsed; row.Details = "Folder listed"; }
+                        break;
+                }
+            }
+
+            var outRows = rows.Where(x => _o.IncludeFolderBrowse || (x.Action != Actions.FolderBrowsed && x.Action != Actions.FolderChanged)).ToList();
+
+            // Drop the generic 4663 "Permissions changed" when a detailed 4670 exists within 10 s
+            var detailed = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            foreach (var x in outRows)
+                if (x.Action == Actions.PermissionsChanged && x.Details.StartsWith("Old:")) detailed[x.User + "|" + x.Path] = x.Time;
+            outRows = outRows.Where(x =>
+            {
+                if (x.Action != Actions.PermissionsChanged || x.Details.StartsWith("Old:")) return true;
+                DateTime t;
+                return !(detailed.TryGetValue(x.User + "|" + x.Path, out t) && Math.Abs((t - x.Time).TotalSeconds) <= 10);
+            }).ToList();
+            return outRows;
+        }
+    }
+
+    public static class Activity
+    {
+        public static List<ActivityRow> Compress(IEnumerable<ActivityRow> rows, int windowSeconds)
+        {
+            var result = new List<ActivityRow>();
+            var open = new Dictionary<string, ActivityRow>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in rows.OrderBy(x => x.Time))
+            {
+                string key = r.User + "|" + r.Action + "|" + r.Path;
+                ActivityRow cur;
+                if (open.TryGetValue(key, out cur) && (r.Time - cur.LastTime).TotalSeconds <= windowSeconds)
+                {
+                    cur.Count += r.Count;
+                    if (r.LastTime > cur.LastTime) cur.LastTime = r.LastTime;
+                    if (cur.Ip.Length == 0 && r.Ip.Length > 0) cur.Ip = r.Ip;
+                    if (cur.Workstation.Length == 0 && r.Workstation.Length > 0) cur.Workstation = r.Workstation;
+                    continue;
+                }
+                var copy = r.Clone();
+                result.Add(copy);
+                open[key] = copy;
+            }
+            return result;
+        }
+
+        public static List<ActivityRow> Filter(IEnumerable<ActivityRow> rows, AuditOptions o)
+        {
+            var q = rows;
+            if (!string.IsNullOrWhiteSpace(o.UserFilter))
+            {
+                string f = o.UserFilter.Trim();
+                if (!f.Contains("*") && !f.Contains("?")) f = "*" + f + "*";
+                q = q.Where(r => Wildcard.IsMatch(r.User, f));
+            }
+            if (!string.IsNullOrWhiteSpace(o.PathFilter))
+            {
+                string f = o.PathFilter.Trim();
+                if (!f.Contains("*") && !f.Contains("?")) f = f.TrimEnd('\\') + "*";
+                q = q.Where(r => Wildcard.IsMatch(r.Path, f));
+            }
+            if (o.ActionFilter != null && o.ActionFilter.Count > 0) q = q.Where(r => o.ActionFilter.Contains(r.Action));
+            return q.ToList();
+        }
+    }
+
+    public static class ReportWriter
+    {
+        public const string TimeFormat = "yyyy-MM-dd HH:mm:ss";
+        private static readonly string[] CsvHeader = { "Time", "LastTime", "User", "Action", "ItemType", "Path", "Ip", "Workstation", "Process", "Count", "Details" };
+
+        public static string Json(string s)
+        {
+            if (s == null) return "\"\"";
+            var sb = new StringBuilder(s.Length + 8);
+            sb.Append('"');
+            foreach (char c in s)
+            {
+                switch (c)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    case '<': sb.Append("\\u003c"); break;
+                    case '>': sb.Append("\\u003e"); break;
+                    case '&': sb.Append("\\u0026"); break;
+                    default:
+                        if (c < 0x20 || c == (char)0x2028 || c == (char)0x2029) sb.Append("\\u").Append(((int)c).ToString("x4"));
+                        else sb.Append(c);
+                        break;
+                }
+            }
+            sb.Append('"');
+            return sb.ToString();
+        }
+
+        private static string Iso(DateTime t) { return t.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture); }
+
+        public static void WriteHtml(IList<ActivityRow> rows, IDictionary<string, string> meta, string template, string filePath)
+        {
+            var sb = new StringBuilder(rows.Count * 220 + 64);
+            sb.Append('[');
+            for (int i = 0; i < rows.Count; i++)
+            {
+                var r = rows[i];
+                if (i > 0) sb.Append(',');
+                sb.Append('[')
+                  .Append(Json(Iso(r.Time))).Append(',')
+                  .Append(Json(Iso(r.LastTime))).Append(',')
+                  .Append(Json(r.User)).Append(',')
+                  .Append(Json(r.Action)).Append(',')
+                  .Append(Json(r.ItemType)).Append(',')
+                  .Append(Json(r.Path)).Append(',')
+                  .Append(Json(r.Ip)).Append(',')
+                  .Append(Json(r.Workstation)).Append(',')
+                  .Append(Json(r.Process)).Append(',')
+                  .Append(r.Count.ToString(CultureInfo.InvariantCulture)).Append(',')
+                  .Append(Json(r.Details)).Append(']');
+            }
+            sb.Append(']');
+            var m = new StringBuilder("{");
+            bool first = true;
+            foreach (var kv in meta.OrderBy(k => k.Key))
+            {
+                if (!first) m.Append(',');
+                first = false;
+                m.Append(Json(kv.Key)).Append(':').Append(Json(kv.Value ?? ""));
+            }
+            m.Append('}');
+            string html = template.Replace("/*__META__*/{}", m.ToString()).Replace("/*__ROWS__*/[]", sb.ToString());
+            File.WriteAllText(filePath, html, new UTF8Encoding(false));
+        }
+
+        private static string Csv(string v, bool excelSafe = false)
+        {
+            v = (v ?? "").Replace("\r\n", " ").Replace('\r', ' ').Replace('\n', ' ');
+            // Stop spreadsheet formula injection (e.g. a workstation name like =HYPERLINK(...)) in reports opened in Excel
+            if (excelSafe && v.Length > 0 && "=+-@\t".IndexOf(v[0]) >= 0) v = "'" + v;
+            return "\"" + v.Replace("\"", "\"\"") + "\"";
+        }
+
+        public static void WriteCsv(IEnumerable<ActivityRow> rows, string filePath, bool append, bool excelSafe = false)
+        {
+            bool writeHeader = !append || !File.Exists(filePath) || new FileInfo(filePath).Length == 0;
+            using (var w = new StreamWriter(filePath, append, new UTF8Encoding(!append || writeHeader)))
+            {
+                if (writeHeader) w.WriteLine(string.Join(",", CsvHeader.Select(h => Csv(h))));
+                foreach (var r in rows)
+                {
+                    w.WriteLine(string.Join(",", new[] {
+                        Csv(r.Time.ToString(TimeFormat, CultureInfo.InvariantCulture)), Csv(r.LastTime.ToString(TimeFormat, CultureInfo.InvariantCulture)),
+                        Csv(r.User, excelSafe), Csv(r.Action), Csv(r.ItemType), Csv(r.Path, excelSafe), Csv(r.Ip, excelSafe), Csv(r.Workstation, excelSafe),
+                        Csv(r.Process, excelSafe), Csv(r.Count.ToString(CultureInfo.InvariantCulture)), Csv(r.Details, excelSafe) }));
+                }
+            }
+        }
+
+        public static List<string> ParseCsvLine(string line)
+        {
+            var f = new List<string>();
+            var sb = new StringBuilder();
+            bool inQ = false;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                if (inQ)
+                {
+                    if (c == '"') { if (i + 1 < line.Length && line[i + 1] == '"') { sb.Append('"'); i++; } else inQ = false; }
+                    else sb.Append(c);
+                }
+                else if (c == '"') inQ = true;
+                else if (c == ',') { f.Add(sb.ToString()); sb.Length = 0; }
+                else sb.Append(c);
+            }
+            f.Add(sb.ToString());
+            return f;
+        }
+
+        public static IEnumerable<ActivityRow> ReadCsv(string filePath)
+        {
+            bool header = true;
+            foreach (var line in File.ReadLines(filePath))
+            {
+                if (header) { header = false; continue; }
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var f = ParseCsvLine(line);
+                if (f.Count < 11) continue;
+                DateTime t, lt;
+                if (!DateTime.TryParseExact(f[0], TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out t)) continue;
+                if (!DateTime.TryParseExact(f[1], TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out lt)) lt = t;
+                int c; int.TryParse(f[9], out c);
+                yield return new ActivityRow
+                {
+                    Time = t, LastTime = lt, User = f[2], Action = f[3], ItemType = f[4], Path = f[5], Ip = f[6],
+                    Workstation = f[7], Process = f[8], Count = Math.Max(1, c), Details = f[10]
+                };
+            }
+        }
+    }
+
+    public static class Archive
+    {
+        public static string FileFor(string folder, DateTime day)
+        {
+            return System.IO.Path.Combine(folder, "FileWitness-" + day.ToString("yyyyMMdd", CultureInfo.InvariantCulture) + ".csv");
+        }
+
+        public static void Append(string folder, IEnumerable<ActivityRow> rows)
+        {
+            Directory.CreateDirectory(folder);
+            foreach (var g in rows.GroupBy(r => r.Time.Date))
+                ReportWriter.WriteCsv(g, FileFor(folder, g.Key), true);
+        }
+
+        public static List<ActivityRow> Read(string folder, DateTime from, DateTime to)
+        {
+            var list = new List<ActivityRow>();
+            if (!Directory.Exists(folder)) return list;
+            string fromKey = from.ToString("yyyyMMdd", CultureInfo.InvariantCulture), toKey = to.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            foreach (var file in Directory.GetFiles(folder, "FileWitness-*.csv").OrderBy(x => x))
+            {
+                string key = System.IO.Path.GetFileNameWithoutExtension(file).Substring("FileWitness-".Length);
+                if (string.CompareOrdinal(key, fromKey) < 0 || string.CompareOrdinal(key, toKey) > 0) continue;
+                foreach (var r in ReportWriter.ReadCsv(file))
+                    if (r.Time >= from && r.Time <= to) list.Add(r);
+            }
+            return list;
+        }
+
+        public static int Prune(string folder, int retentionDays)
+        {
+            if (!Directory.Exists(folder)) return 0;
+            string cut = DateTime.Now.AddDays(-retentionDays).ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            int n = 0;
+            foreach (var file in Directory.GetFiles(folder, "FileWitness-*.csv"))
+            {
+                string key = System.IO.Path.GetFileNameWithoutExtension(file).Substring("FileWitness-".Length);
+                if (string.CompareOrdinal(key, cut) < 0) { File.Delete(file); n++; }
+            }
+            return n;
+        }
+    }
+}

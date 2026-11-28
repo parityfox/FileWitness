@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileWitness - File Activity Report</title>
+<style>
+/* colours are written out literally so the report also works in Internet Explorer 11 */
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;background:#f5f6f8;color:#1c2430;font-size:14px}
+header{background:#111a2b;color:#fff;padding:18px 28px;display:-ms-flexbox;display:flex;-ms-flex-pack:justify;justify-content:space-between;-ms-flex-align:end;align-items:flex-end;-ms-flex-wrap:wrap;flex-wrap:wrap}
+header h1{margin:0;font-size:20px;font-weight:600;letter-spacing:.2px}
+header .sub{color:#aab4c5;font-size:12.5px;margin-top:4px}
+header .meta{color:#aab4c5;font-size:12px;text-align:right;line-height:1.6}
+main{padding:20px 28px 40px;max-width:1600px;margin:0 auto}
+.kpis{display:-ms-flexbox;display:flex;-ms-flex-wrap:wrap;flex-wrap:wrap;margin:0 -6px 4px}
+.kpi{-ms-flex:1 1 150px;flex:1 1 150px;margin:0 6px 12px;background:#ffffff;border:1px solid #e4e7ec;border-radius:10px;padding:12px 14px;cursor:default}
+.kpi.click{cursor:pointer}.kpi.click:hover{border-color:#2457d6}
+.kpi .v{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}
+.kpi .l{color:#667085;font-size:12px;margin-top:2px}
+.kpi .bar{height:3px;border-radius:2px;margin-top:8px;background:#e4e7ec}
+.panel{background:#ffffff;border:1px solid #e4e7ec;border-radius:10px;padding:14px 16px;margin-bottom:16px}
+.panel h2{font-size:13.5px;margin:0 0 10px;font-weight:600;display:flex;justify-content:space-between;align-items:center}
+.panel h2 small{font-weight:400;color:#667085}
+.grid3{display:-ms-flexbox;display:flex;margin:0 -8px}
+.grid3>.panel{margin-left:8px;margin-right:8px;min-width:0}
+.grid3>.panel:first-child{-ms-flex:2 1 0px;flex:2 1 0}
+.grid3>.panel+.panel{-ms-flex:1 1 0px;flex:1 1 0}
+@media(max-width:1100px){.grid3{display:block;margin:0}.grid3>.panel{margin-left:0;margin-right:0}}
+.filters{display:-ms-flexbox;display:flex;-ms-flex-wrap:wrap;flex-wrap:wrap;-ms-flex-align:center;align-items:center}
+.filters>*{margin:0 10px 6px 0}
+.filters input[type=search]{flex:1 1 280px;padding:8px 10px;border:1px solid #e4e7ec;border-radius:8px;font:inherit}
+.filters input[type=datetime-local],.filters select{padding:7px 8px;border:1px solid #e4e7ec;border-radius:8px;font:inherit;background:#fff}
+.chips{margin-top:10px}
+.chip{border:1px solid #e4e7ec;background:#fff;border-radius:999px;padding:4px 10px;font-size:12.5px;cursor:pointer;display:inline-block;margin:0 6px 6px 0;user-select:none;-ms-user-select:none}
+.chip .dot{display:inline-block;vertical-align:middle;margin-right:6px}
+.chip .dot{width:9px;height:9px;border-radius:50%}
+.chip.off{opacity:.38}
+.chip b{font-weight:600;font-variant-numeric:tabular-nums}
+.pills{margin-top:10px}
+.pills .pill{display:inline-block;margin:0 6px 6px 0}
+.pill{background:#e8eefc;color:#1d3f99;border-radius:6px;padding:3px 8px;font-size:12.5px}
+.pill a{margin-left:6px;cursor:pointer;color:#1d3f99;font-weight:700;text-decoration:none}
+button{font:inherit;border:1px solid #e4e7ec;background:#fff;border-radius:8px;padding:7px 12px;cursor:pointer}
+button:hover{border-color:#2457d6;color:#2457d6}
+button.primary{background:#2457d6;color:#fff;border-color:#2457d6}
+button.primary:hover{color:#fff;opacity:.92}
+svg text{font-family:inherit}
+.hbar{display:-ms-flexbox;display:flex;-ms-flex-align:center;align-items:center;margin:5px 0;cursor:pointer;font-size:12.5px}
+.hbar:hover .lbl{color:#2457d6}
+.hbar .lbl{margin-right:8px;width:44%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hbar .track{-ms-flex:1 1 0px;flex:1 1 0;margin-right:8px;background:#f0f2f5;border-radius:4px;height:14px;position:relative}
+.hbar .fill{height:100%;border-radius:4px;background:#2457d6}
+.hbar .n{width:48px;text-align:right;font-variant-numeric:tabular-nums;color:#667085}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-weight:600;color:#667085;font-size:12px;border-bottom:1px solid #e4e7ec;padding:8px 8px;cursor:pointer;white-space:nowrap;user-select:none;position:sticky;top:0;background:#fff}
+th.sorted::after{content:" \25BE"}th.sorted.asc::after{content:" \25B4"}
+td{border-bottom:1px solid #f0f2f5;padding:7px 8px;vertical-align:top}
+tr:hover td{background:#fafbfd}
+.tag{display:inline-block;border-radius:5px;padding:2px 7px;font-size:12px;font-weight:600;color:#fff;white-space:nowrap}
+.file a{color:#1c2430;text-decoration:none;font-weight:600;cursor:pointer}
+.file a:hover{color:#2457d6;text-decoration:underline}
+.file .dir{color:#667085;font-size:12px;word-break:break-all}
+.u{cursor:pointer}.u:hover{color:#2457d6;text-decoration:underline}
+.mono{font-variant-numeric:tabular-nums;white-space:nowrap}
+.muted{color:#667085}
+.det{color:#667085;font-size:12px;max-width:360px;word-break:break-word}
+.pager{display:flex;justify-content:space-between;align-items:center;margin-top:10px;color:#667085;font-size:12.5px}
+.empty{padding:40px;text-align:center;color:#667085}
+.tablewrap{max-height:70vh;overflow:auto}
+footer{color:#667085;font-size:12px;text-align:center;padding:10px}
+.tooltip{position:fixed;pointer-events:none;background:#111a2b;color:#fff;font-size:12px;padding:6px 8px;border-radius:6px;display:none;z-index:9;line-height:1.5}
+@media print{.filters,.chips,.pager button,#exportBtn{display:none}.tablewrap{max-height:none}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>FileWitness <span style="font-weight:400;color:#aab4c5">&middot; File Activity Report</span></h1>
+    <div class="sub" id="subtitle"></div>
+  </div>
+  <div class="meta" id="metaBox"></div>
+</header>
+<main>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="panel">
+    <div class="filters">
+      <input type="search" id="q" placeholder="Search file, folder, user, IP, workstation...">
+      <label class="muted">From <input type="datetime-local" id="from" placeholder="yyyy-mm-ddThh:mm"></label>
+      <label class="muted">To <input type="datetime-local" id="to" placeholder="yyyy-mm-ddThh:mm"></label>
+      <select id="itemType"><option value="">Files &amp; folders</option><option>File</option><option>Folder</option></select>
+      <button id="resetBtn">Reset</button>
+      <button id="exportBtn" class="primary">Export CSV</button>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="pills" id="pills"></div>
+  </div>
+
+  <div class="grid3">
+    <div class="panel"><h2>Activity over time <small id="bucketLbl"></small></h2><div id="timeline"></div></div>
+    <div class="panel"><h2>Most active users <small>click to filter</small></h2><div id="topUsers"></div></div>
+    <div class="panel"><h2>Most touched files <small>click for history</small></h2><div id="topFiles"></div></div>
+  </div>
+
+  <div class="panel">
+    <h2>Activity <small id="countLbl"></small></h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr id="thead"></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+    <div class="pager"><span id="pageInfo"></span><span><button id="prev">&larr; Prev</button> <button id="next">Next &rarr;</button></span></div>
+  </div>
+  <footer id="foot"></footer>
+</main>
+<div class="tooltip" id="tip"></div>
+
+<script type="application/json" id="metaData">/*__META__*/{}</script>
+<script type="application/json" id="rowData">/*__ROWS__*/[]</script>
+<script>
+(function(){
+"use strict";
+function readJson(id, fallback){
+  var t = document.getElementById(id).textContent.replace(/^\/\*__[A-Z]+__\*\//,'');
+  try { return JSON.parse(t); } catch(e){ return fallback; }
+}
+var META = readJson('metaData', {});
+var RAW = readJson('rowData', []);
+
+var ACTIONS = [
+  {k:'Opened',              c:'#5b8def',   help:'File content was read'},
+  {k:'Opened for edit',     c:'#14a3a3',     help:'Opened with write access - may or may not have been saved'},
+  {k:'Modified',            c:'#1f7a4d', help:'File was written or saved'},
+  {k:'Deleted',             c:'#d23c3c',  help:'Deletion confirmed by Windows'},
+  {k:'Moved/Renamed',       c:'#e08a1e',    help:'No longer at this path: moved, renamed or sent to Recycle Bin'},
+  {k:'Permissions changed', c:'#7a4fd6',     help:'NTFS permissions changed'},
+  {k:'Owner changed',       c:'#a23cb5',    help:'Ownership taken'},
+  {k:'Access denied',       c:'#8a1c1c',   help:'Attempt blocked by permissions'},
+  {k:'Folder changed',      c:'#98a2b3',   help:'Item created inside folder'},
+  {k:'Folder browsed',      c:'#98a2b3',   help:'Folder listed'}
+];
+var COLOR = {}; ACTIONS.forEach(function(a){ COLOR[a.k] = a.c; });
+
+var rows = RAW.map(function(r, i){
+  var p = r[5] || '', idx = p.lastIndexOf('\\');
+  return {i:i, t:r[0], lt:r[1], u:r[2], a:r[3], k:r[4], p:p, ip:r[6], ws:r[7], pr:r[8], c:r[9], d:r[10],
+          name: idx >= 0 ? p.substring(idx+1) : p, dir: idx >= 0 ? p.substring(0, idx) : '',
+          s:(p+' '+r[2]+' '+r[6]+' '+r[7]+' '+r[8]+' '+r[10]).toLowerCase()};
+});
+
+var present = {}; rows.forEach(function(r){ present[r.a] = (present[r.a]||0) + 1; });
+var actionList = ACTIONS.filter(function(a){ return present[a.k]; });
+Object.keys(present).forEach(function(k){ if(!COLOR[k]){ actionList.push({k:k,c:'#667085',help:''}); COLOR[k]='#667085'; } });
+
+var state = {q:'', from:'', to:'', type:'', user:'', path:'', off:{}, sort:'t', dir:-1, page:0};
+var PAGE = 200;
+var $ = function(id){ return document.getElementById(id); };
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function fmt(t){ return t ? t.replace('T',' ') : ''; }
+function num(n){ return n.toLocaleString(); }
+
+// ---------- header
+$('subtitle').textContent = (META.server || '') + '  |  ' + fmt(META.from) + '  to  ' + fmt(META.to);
+$('metaBox').innerHTML = 'Source: ' + esc(META.source || '') + '<br>Generated ' + esc(fmt(META.generated)) + '<br>Built by ' + esc(META.company || 'ParityFox Services LLP') +
+  (META.filters ? '<br>Filters: ' + esc(META.filters) : '');
+$('foot').textContent = 'FileWitness ' + (META.version || '') + '  \u00b7  Built by ' + (META.company || 'ParityFox Services LLP') + '  \u00b7  repeated identical actions within ' + (META.collapse || '?') + 's are merged (see Count).';
+
+// ---------- filtering
+function filtered(ignoreActions){
+  var q = state.q.toLowerCase().trim(), terms = q ? q.split(/\s+/) : [];
+  return rows.filter(function(r){
+    if (!ignoreActions && state.off[r.a]) return false;
+    if (state.user && r.u !== state.user) return false;
+    if (state.path && r.p !== state.path) return false;
+    if (state.type && r.k !== state.type) return false;
+    if (state.from && r.t < state.from) return false;
+    if (state.to && r.t > state.to + ':59') return false;
+    for (var j=0;j<terms.length;j++){ if (r.s.indexOf(terms[j]) < 0) return false; }
+    return true;
+  });
+}
+
+// ---------- KPIs
+function renderKpis(f){
+  var users = {}, files = {}, by = {};
+  f.forEach(function(r){ users[r.u]=1; files[r.p]=1; by[r.a]=(by[r.a]||0)+1; });
+  var k = [
+    {l:'Activities', v:f.length},
+    {l:'Users', v:Object.keys(users).length},
+    {l:'Files / folders', v:Object.keys(files).length},
+    {l:'Modified', v:by['Modified']||0, a:'Modified'},
+    {l:'Deleted', v:by['Deleted']||0, a:'Deleted'},
+    {l:'Moved / renamed', v:by['Moved/Renamed']||0, a:'Moved/Renamed'},
+    {l:'Permission changes', v:(by['Permissions changed']||0)+(by['Owner changed']||0), a:'Permissions changed'},
+    {l:'Access denied', v:by['Access denied']||0, a:'Access denied'}
+  ];
+  $('kpis').innerHTML = k.map(function(x){
+    return '<div class="kpi'+(x.a?' click':'')+'" '+(x.a?'data-a="'+esc(x.a)+'" title="Show only this action"':'')+'><div class="v">'+num(x.v)+'</div><div class="l">'+esc(x.l)+'</div>'+
+      '<div class="bar" style="background:'+(x.a?COLOR[x.a]:'#e4e7ec')+'"></div></div>';
+  }).join('');
+  Array.prototype.forEach.call(document.querySelectorAll('.kpi.click'), function(el){
+    el.onclick = function(){ only(el.getAttribute('data-a')); };
+  });
+}
+function only(a){
+  state.off = {}; actionList.forEach(function(x){ if (x.k !== a && !(a==='Permissions changed' && x.k==='Owner changed')) state.off[x.k]=true; });
+  state.page = 0; render();
+}
+
+// ---------- chips
+function renderChips(){
+  var base = filtered(true), cnt = {};
+  base.forEach(function(r){ cnt[r.a]=(cnt[r.a]||0)+1; });
+  $('chips').innerHTML = actionList.map(function(a){
+    return '<span class="chip'+(state.off[a.k]?' off':'')+'" data-a="'+esc(a.k)+'" title="'+esc(a.help)+'"><span class="dot" style="background:'+a.c+'"></span>'+esc(a.k)+' <b>'+num(cnt[a.k]||0)+'</b></span>';
+  }).join('') + '<span class="chip" id="allChip" title="Show all actions">All</span>';
+  Array.prototype.forEach.call(document.querySelectorAll('#chips .chip[data-a]'), function(el){
+    el.onclick = function(){ var a = el.getAttribute('data-a'); if (state.off[a]) delete state.off[a]; else state.off[a]=true; state.page=0; render(); };
+  });
+  $('allChip').onclick = function(){ state.off = {}; state.page=0; render(); };
+}
+
+function renderPills(){
+  var p = [];
+  if (state.user) p.push(['User: '+state.user, 'user']);
+  if (state.path) p.push(['File history: '+state.path, 'path']);
+  $('pills').innerHTML = p.map(function(x){ return '<span class="pill">'+esc(x[0])+'<a data-k="'+x[1]+'" title="Remove">&times;</a></span>'; }).join('');
+  Array.prototype.forEach.call(document.querySelectorAll('#pills a'), function(el){
+    el.onclick = function(){ state[el.getAttribute('data-k')] = ''; state.page=0; render(); };
+  });
+}
+
+// ---------- timeline (stacked bars)
+var tip = $('tip');
+function showTip(e, html){ tip.innerHTML = html; tip.style.display='block'; tip.style.left=(e.clientX+12)+'px'; tip.style.top=(e.clientY+12)+'px'; }
+function hideTip(){ tip.style.display='none'; }
+
+function renderTimeline(f){
+  var el = $('timeline');
+  if (!f.length){ el.innerHTML = '<div class="empty">No activity</div>'; $('bucketLbl').textContent=''; return; }
+  var min = f[0].t, max = f[0].t;
+  f.forEach(function(r){ if (r.t<min) min=r.t; if (r.t>max) max=r.t; });
+  var spanH = (parseLocal(max) - parseLocal(min)) / 36e5;
+  var byDay = spanH > 72, len = byDay ? 10 : 13;
+  $('bucketLbl').textContent = byDay ? 'per day' : 'per hour';
+  var buckets = {}, keys = [];
+  // build continuous axis
+  var d0 = parseLocal(min), d = byDay ? new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()) : new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), d0.getHours()), end = parseLocal(max);
+  var guard = 0;
+  while (d <= end && guard++ < 2000){
+    var key = d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()) + (byDay ? '' : 'T'+pad(d.getHours()));
+    keys.push(key); buckets[key] = {};
+    if (byDay) d.setDate(d.getDate()+1); else d.setHours(d.getHours()+1);
+  }
+  f.forEach(function(r){ var k = r.t.substring(0,len); if (!buckets[k]) { buckets[k]={}; keys.push(k); } buckets[k][r.a]=(buckets[k][r.a]||0)+1; });
+  keys.sort();
+  var W = 760, H = 210, padL = 36, padB = 24, padT = 8, iw = W-padL-8, ih = H-padB-padT;
+  var tot = keys.map(function(k){ var s=0; for (var a in buckets[k]) s+=buckets[k][a]; return s; });
+  var maxV = Math.max.apply(null, tot.concat([1]));
+  var nice = niceMax(maxV), bw = iw/keys.length, gap = Math.min(3, bw*0.2);
+  var svg = '<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="Activity over time">';
+  var ticks = nice <= 4 ? nice : (nice % 4 === 0 ? 4 : 5);
+  for (var g=0; g<=ticks; g++){
+    var y = padT + ih - ih*g/ticks, v = Math.round(nice*g/ticks);
+    svg += '<line x1="'+padL+'" x2="'+(W-8)+'" y1="'+y+'" y2="'+y+'" stroke="#eef0f3"/>';
+    svg += '<text x="'+(padL-6)+'" y="'+(y+4)+'" font-size="10" text-anchor="end" fill="#98a2b3">'+v+'</text>';
+  }
+  var labelEvery = Math.ceil(keys.length / 10);
+  keys.forEach(function(k, i){
+    var x = padL + i*bw, yCur = padT + ih;
+    actionList.forEach(function(a){
+      var v = buckets[k][a.k]; if (!v || state.off[a.k]) return;
+      var h = ih * v / nice; yCur -= h;
+      svg += '<rect x="'+(x+gap/2)+'" y="'+yCur+'" width="'+Math.max(1,bw-gap)+'" height="'+h+'" fill="'+a.c+'"/>';
+    });
+    svg += '<rect class="hit" data-k="'+k+'" x="'+x+'" y="'+padT+'" width="'+bw+'" height="'+ih+'" fill="transparent"/>';
+    if (i % labelEvery === 0){
+      var lbl = byDay ? k.substring(5) : (k.substring(11)==='00' || i===0 ? k.substring(5,10)+' ' : '') + k.substring(11)+'h';
+      svg += '<text x="'+(x+bw/2)+'" y="'+(H-8)+'" font-size="10" text-anchor="middle" fill="#98a2b3">'+lbl+'</text>';
+    }
+  });
+  svg += '</svg>';
+  el.innerHTML = svg;
+  Array.prototype.forEach.call(el.querySelectorAll('rect.hit'), function(rc){
+    var k = rc.getAttribute('data-k');
+    on(rc, 'mousemove', function(e){
+      var b = buckets[k], h = '<b>'+(byDay ? k : k.replace('T',' ')+':00')+'</b>';
+      actionList.forEach(function(a){ if (b[a.k] && !state.off[a.k]) h += '<br><span style="color:'+a.c+'">&#9632;</span> '+esc(a.k)+': '+b[a.k]; });
+      showTip(e, h);
+    });
+    on(rc, 'mouseleave', hideTip);
+    rc.setAttribute('style', 'cursor:pointer');
+    on(rc, 'click', function(){
+      if (byDay){ state.from = k+'T00:00'; state.to = k+'T23:59'; } else { state.from = k+':00'; state.to = k+':59'; }
+      $('from').value = state.from; $('to').value = state.to; state.page=0; render();
+    });
+  });
+}
+function pad(n){ return (n<10?'0':'')+n; }
+function on(el, ev, fn){ el.addEventListener(ev, fn, false); }
+// Parse 'yyyy-mm-ddThh:mm:ss' as LOCAL time in every browser (IE11 would treat it as UTC)
+function parseLocal(s){ return new Date(+s.substr(0,4), +s.substr(5,2)-1, +s.substr(8,2), +s.substr(11,2)||0, +s.substr(14,2)||0, +s.substr(17,2)||0); }
+function niceMax(v){ var p = Math.pow(10, Math.floor(Math.log(v)/Math.LN10 + 1e-9)), m = v/p; return (m<=1?1:m<=2?2:m<=5?5:10)*p; }
+
+function renderTop(f, key, elId, onPick, labelFn){
+  var cnt = {}; f.forEach(function(r){ cnt[r[key]] = (cnt[r[key]]||0)+1; });
+  var arr = Object.keys(cnt).map(function(k){ return [k, cnt[k]]; }).sort(function(a,b){ return b[1]-a[1]; }).slice(0,10);
+  var el = $(elId);
+  if (!arr.length){ el.innerHTML = '<div class="empty">-</div>'; return; }
+  var max = arr[0][1];
+  el.innerHTML = arr.map(function(x){
+    return '<div class="hbar" data-v="'+esc(x[0])+'" title="'+esc(x[0])+'"><span class="lbl">'+esc(labelFn ? labelFn(x[0]) : x[0])+'</span>'+
+      '<span class="track"><span class="fill" style="display:block;width:'+(100*x[1]/max)+'%"></span></span><span class="n">'+num(x[1])+'</span></div>';
+  }).join('');
+  Array.prototype.forEach.call(el.querySelectorAll('.hbar'), function(h){ h.onclick = function(){ onPick(h.getAttribute('data-v')); }; });
+}
+
+// ---------- table
+var COLS = [
+  {k:'t',  l:'Time'},
+  {k:'u',  l:'User'},
+  {k:'a',  l:'Action'},
+  {k:'p',  l:'File / folder'},
+  {k:'ip', l:'Client'},
+  {k:'pr', l:'Via'},
+  {k:'c',  l:'Count'},
+  {k:'d',  l:'Details'}
+];
+function renderHead(){
+  $('thead').innerHTML = COLS.map(function(c){
+    return '<th data-k="'+c.k+'" class="'+(state.sort===c.k?'sorted'+(state.dir>0?' asc':''):'')+'">'+c.l+'</th>';
+  }).join('');
+  Array.prototype.forEach.call(document.querySelectorAll('#thead th'), function(th){
+    th.onclick = function(){ var k = th.getAttribute('data-k'); if (state.sort===k) state.dir=-state.dir; else { state.sort=k; state.dir = (k==='t'||k==='c')?-1:1; } render(); };
+  });
+}
+function renderTable(f){
+  var k = state.sort, dir = state.dir;
+  f.sort(function(a,b){ var x=a[k], y=b[k]; if (x<y) return -dir; if (x>y) return dir; return b.i - a.i; });
+  var pages = Math.max(1, Math.ceil(f.length/PAGE));
+  if (state.page >= pages) state.page = pages-1;
+  var slice = f.slice(state.page*PAGE, state.page*PAGE+PAGE);
+  $('countLbl').textContent = num(f.length) + ' rows';
+  if (!slice.length){ $('tbody').innerHTML = '<tr><td colspan="8" class="empty">No activity matches the current filters.</td></tr>'; }
+  else $('tbody').innerHTML = slice.map(function(r){
+    var when = '<span class="mono">'+esc(fmt(r.t))+'</span>' + (r.lt && r.lt !== r.t ? '<br><span class="muted mono" style="font-size:11.5px">to '+esc(fmt(r.lt).substring(11))+'</span>' : '');
+    var client = esc(r.ip || '') + (r.ws ? '<br><span class="muted">'+esc(r.ws)+'</span>' : '');
+    return '<tr><td>'+when+'</td>'+
+      '<td><span class="u" data-u="'+esc(r.u)+'">'+esc(r.u)+'</span></td>'+
+      '<td><span class="tag" style="background:'+(COLOR[r.a]||'#667085')+'">'+esc(r.a)+'</span></td>'+
+      '<td class="file"><a data-p="'+esc(r.p)+'" title="Show full history of this item">'+(r.k==='Folder'?'&#128193; ':'')+esc(r.name)+'</a><div class="dir">'+esc(r.dir)+'</div></td>'+
+      '<td>'+client+'</td><td class="muted">'+esc(r.pr)+'</td><td class="mono">'+num(r.c)+'</td><td class="det">'+esc(r.d)+'</td></tr>';
+  }).join('');
+  $('pageInfo').textContent = 'Page '+(state.page+1)+' of '+pages;
+  $('prev').disabled = state.page===0; $('next').disabled = state.page>=pages-1;
+  Array.prototype.forEach.call(document.querySelectorAll('#tbody .u'), function(el){ el.onclick = function(){ state.user = el.getAttribute('data-u'); state.page=0; render(); }; });
+  Array.prototype.forEach.call(document.querySelectorAll('#tbody .file a'), function(el){ el.onclick = function(){ state.path = el.getAttribute('data-p'); state.page=0; render(); }; });
+}
+
+function render(){
+  var f = filtered(false);
+  renderKpis(f); renderChips(); renderPills(); renderTimeline(f);
+  renderTop(f, 'u', 'topUsers', function(v){ state.user=v; state.page=0; render(); });
+  renderTop(f, 'p', 'topFiles', function(v){ state.path=v; state.page=0; render(); }, function(p){ var i=p.lastIndexOf('\\'); return i>=0?p.substring(i+1):p; });
+  renderHead(); renderTable(f);
+}
+
+// ---------- events
+var qTimer;
+$('q').oninput = function(){ clearTimeout(qTimer); var v=this.value; qTimer = setTimeout(function(){ state.q=v; state.page=0; render(); }, 200); };
+$('from').onchange = function(){ state.from=normDate(this.value); state.page=0; render(); };
+$('to').onchange = function(){ state.to=normDate(this.value); state.page=0; render(); };
+function normDate(v){ v = (v||'').replace(/^\s+|\s+$/g,'').replace(' ', 'T'); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v + 'T00:00' : v.substring(0,16); }
+$('itemType').onchange = function(){ state.type=this.value; state.page=0; render(); };
+$('prev').onclick = function(){ if (state.page>0){ state.page--; render(); } };
+$('next').onclick = function(){ state.page++; render(); };
+$('resetBtn').onclick = function(){ state = {q:'',from:'',to:'',type:'',user:'',path:'',off:{},sort:'t',dir:-1,page:0}; $('q').value=''; $('from').value=''; $('to').value=''; $('itemType').value=''; render(); };
+$('exportBtn').onclick = function(){
+  var f = filtered(false), cols = ['Time','LastTime','User','Action','ItemType','Path','ClientIP','Workstation','Via','Count','Details'];
+  var q = function(v){
+    v = String(v==null?'':v).replace(/[\r\n]+/g,' ');
+    if (/^[=+\-@\t]/.test(v)) v = "'" + v;   // block spreadsheet formula injection
+    return /[",]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v;
+  };
+  var lines = [cols.join(',')].concat(f.map(function(r){ return [fmt(r.t),fmt(r.lt),r.u,r.a,r.k,r.p,r.ip,r.ws,r.pr,r.c,r.d].map(q).join(','); }));
+  var blob = new Blob(['﻿'+lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
+  if (window.navigator && window.navigator.msSaveOrOpenBlob) { window.navigator.msSaveOrOpenBlob(blob, 'FileWitness-filtered.csv'); return; }
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'FileWitness-filtered.csv'; document.body.appendChild(a); a.click(); a.parentNode.removeChild(a);
+};
+
+render();
+})();
+</script>
+</body>
+</html>
