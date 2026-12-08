@@ -164,9 +164,9 @@ function num(n){ return n.toLocaleString(); }
 
 // ---------- header
 $('subtitle').textContent = (META.server || '') + '  |  ' + fmt(META.from) + '  to  ' + fmt(META.to);
-$('metaBox').innerHTML = 'Source: ' + esc(META.source || '') + '<br>Generated ' + esc(fmt(META.generated)) + '<br>Built by ' + esc(META.company || 'ParityFox Services LLP') +
+$('metaBox').innerHTML = 'Source: ' + esc(META.source || '') + '<br>Generated ' + esc(fmt(META.generated)) + '<br>Built by ' + esc(META.company || 'Parityfox Services LLP') +
   (META.filters ? '<br>Filters: ' + esc(META.filters) : '');
-$('foot').textContent = 'FileWitness ' + (META.version || '') + '  \u00b7  Built by ' + (META.company || 'ParityFox Services LLP') + '  \u00b7  repeated identical actions within ' + (META.collapse || '?') + 's are merged (see Count).';
+$('foot').textContent = 'FileWitness ' + (META.version || '') + '  \u00b7  Built by ' + (META.company || 'Parityfox Services LLP') + '  \u00b7  repeated identical actions within ' + (META.collapse || '?') + 's are merged (see Count).';
 
 // ---------- filtering
 function filtered(ignoreActions){
