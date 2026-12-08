@@ -10,6 +10,12 @@ A single program you run on a Windows file server. It shows **who opened, edited
 - No agent, database or internet connection is needed. It uses Windows' own Security log and NTFS audit rules.
 - One file of about 190 KB. The report template is built into the exe.
 
+## Download
+
+Get the latest **FileWitness.exe** from the [Releases page](https://github.com/vasireddysaisandeep/FileWitness/releases/latest). No build tools needed.
+
+Windows may warn that the program is from an unknown publisher, because it isn't code-signed. Choose *More info → Run anyway*.
+
 ## Screenshots
 
 *Taken in demo mode (`FileWitness.exe /demo`) with sample data.*
