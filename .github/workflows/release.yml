@@ -1,0 +1,45 @@
+name: Build and release
+
+# Publishes a GitHub Release with the ready-to-run program attached.
+#  - Push a tag like v1.0.0 (git tag v1.0.0 && git push origin v1.0.0), or
+#  - Actions tab -> "Build and release" -> Run workflow -> enter a version.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 1.0.0'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Mono C# compiler and resource compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mono-devel binutils-mingw-w64-x86-64
+
+      - name: Build FileWitness.exe
+        run: sh build.sh
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: FileWitness ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          body: "Built by Parityfox Services LLP.\n\nDownload the file below and run it. The program isn't code-signed, so Windows SmartScreen may say it's from an unknown publisher: choose **More info → Run anyway**."
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/FileWitness.exe
