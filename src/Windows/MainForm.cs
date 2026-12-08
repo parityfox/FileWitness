@@ -104,7 +104,7 @@ namespace FileWitness
             _progress = new ProgressBar { Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Width = Theme.Px(160), Dock = DockStyle.Right, Visible = false };
             var logToggle = new Label { Text = "Show / hide log", AutoSize = false, Width = Theme.Px(150), Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Accent, Cursor = Cursors.Hand, Padding = new Padding(0, 0, Theme.Px(16), 0) };
             logToggle.Click += (s, e) => _logCard.Visible = !_logCard.Visible;
-            var brand = new Label { Text = "FileWitness " + Program.Version + "  |  Built by " + Program.Company, AutoSize = false, Width = Theme.Px(300), Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Muted, Padding = new Padding(0, 0, Theme.Px(14), 0) };
+            var brand = new Label { Text = "FileWitness " + Program.Version + "  |  Built by " + Program.Company, AutoSize = false, AutoEllipsis = true, Width = Theme.Px(360), Dock = DockStyle.Right, TextAlign = ContentAlignment.MiddleRight, ForeColor = Theme.Muted, Padding = new Padding(0, 0, Theme.Px(14), 0) };
             status.Controls.Add(_statusLabel);
             status.Controls.Add(logToggle);
             status.Controls.Add(brand);
