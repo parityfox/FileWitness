@@ -9,19 +9,29 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to release, e.g. 1.0.0'
+        description: 'Version number only, e.g. 1.0.0'
         required: true
 
 permissions:
   contents: write
 
-env:
-  TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - name: Work out the version tag
+        shell: bash
+        env:
+          INPUT: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            v=$(printf '%s' "$INPUT" | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)
+            if [ -z "$v" ]; then echo "::error::Type a version number such as 1.0.0"; exit 1; fi
+            echo "TAG=v$v" >> "$GITHUB_ENV"
+          else
+            echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Install Mono C# compiler and resource compiler
