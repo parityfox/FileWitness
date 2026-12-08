@@ -1,6 +1,6 @@
 # FileWitness
 
-*Built by **ParityFox Services LLP***
+*Built by **Parityfox Services LLP***
 
 A single program you run on a Windows file server. It shows **who opened, edited, deleted, moved or renamed files and who changed permissions**, along with each user's client IP address, computer name and the time.
 

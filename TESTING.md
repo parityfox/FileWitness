@@ -1,6 +1,6 @@
 # FileWitness: test report
 
-*Built by **ParityFox Services LLP***
+*Built by **Parityfox Services LLP***
 
 **Version:** 1.0.0  |  **Date:** 2026-11-28
 
