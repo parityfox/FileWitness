@@ -4,9 +4,31 @@
 
 A single program you run on a Windows file server. It shows **who opened, edited, deleted, moved or renamed files and who changed permissions**, along with each user's client IP address, computer name and the time.
 
+![FileWitness dashboard](docs/screenshots/01-dashboard.png)
+
 - Nothing to install. It runs on Windows Server 2012 R2 and later, which already include .NET Framework 4.5 or newer.
 - No agent, database or internet connection is needed. It uses Windows' own Security log and NTFS audit rules.
-- One file of about 120 KB. The report template is built into the exe.
+- One file of about 190 KB. The report template is built into the exe.
+
+## Screenshots
+
+*Taken in demo mode (`FileWitness.exe /demo`) with sample data.*
+
+**Interactive HTML report:** one self-contained file you can email or archive. It works offline, including in Internet Explorer 11.
+
+![HTML report](docs/screenshots/03-html-report.png)
+
+**File history:** click any file to see everyone who opened, edited or tried to access it.
+
+![File history](docs/screenshots/02-file-history.png)
+
+<table>
+<tr>
+<td width="33%"><b>Reports</b>: any time range, filter by user or folder<br><img src="docs/screenshots/04-reports.png" alt="Reports"></td>
+<td width="33%"><b>Setup</b>: choose folders and what to track<br><img src="docs/screenshots/05-setup.png" alt="Setup"></td>
+<td width="33%"><b>Status</b>: audit health and the built-in self-test<br><img src="docs/screenshots/06-status.png" alt="Status"></td>
+</tr>
+</table>
 
 ## Using it
 
