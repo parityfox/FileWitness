@@ -92,6 +92,17 @@ static class FixTests
         Check(Activity.Filter(fr, new AuditOptions { UserFilter = "PRIYA" }).Count == 4, "a bare name still matches part of a user name");
         Check(Activity.Filter(fr, new AuditOptions { UserFilter = @"contoso\pri*" }).Count == 4, "user wildcard");
 
+        Console.WriteLine("#6 Merging keeps different client computers apart");
+        var two = Run(new Items { Map = { { @"D:\S\x.docx", new ItemState { Exists = true } } } }, new AuditOptions(),
+            Logon("0xA", "10.0.0.1", "PC-ONE", t0.AddMinutes(-5)), Logon("0xB", "10.0.0.2", "PC-TWO", t0.AddMinutes(-5)),
+            Acc("priya", @"D:\S\x.docx", t0, 0x1, "0x10", "0xA"), Acc("priya", @"D:\S\x.docx", t0.AddSeconds(30), 0x1, "0x20", "0xB"),
+            Acc("priya", @"D:\S\x.docx", t0.AddSeconds(60), 0x1, "0x30", "0xA"));
+        Check(two.Count == 2 && two.Any(r => r.Ip == "10.0.0.1" && r.Count == 2) && two.Any(r => r.Ip == "10.0.0.2" && r.Count == 1),
+              "two PCs -> two rows, each with its own count", string.Join("; ", two.Select(r => r.Ip + " x" + r.Count)));
+        var blank = Activity.Compress(new[] { new ActivityRow { Time = t0, LastTime = t0, User = "u", Action = "Opened", Path = "p", Ip = "" },
+                                             new ActivityRow { Time = t0.AddSeconds(5), LastTime = t0.AddSeconds(5), User = "u", Action = "Opened", Path = "p", Ip = "10.0.0.1" } }, 120);
+        Check(blank.Count == 1 && blank[0].Ip == "10.0.0.1", "unknown client still merges and takes the known IP");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
