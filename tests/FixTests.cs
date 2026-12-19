@@ -1,0 +1,72 @@
+// Regression tests for the issues fixed after testing on a real server (see GitHub issues #1-#17).
+// Build/run:  mcs -out:f.exe ../src/Core/AuditEngine.cs FixTests.cs && mono f.exe ../src/report-template.html outdir
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security;
+using FileWitness;
+
+static class FixTests
+{
+    static int pass, fail;
+    static long rec = 1;
+    static void Check(bool ok, string name, string detail = null)
+    {
+        if (ok) pass++; else fail++;
+        Console.WriteLine((ok ? "  PASS  " : "  FAIL  ") + name + (!ok && detail != null ? "   [" + detail + "]" : ""));
+    }
+
+    class Items : IItemStateProvider
+    {
+        public Dictionary<string, ItemState> Map = new Dictionary<string, ItemState>(StringComparer.OrdinalIgnoreCase);
+        public ItemState Get(string p) { ItemState s; return Map.TryGetValue(p, out s) ? s : new ItemState { Exists = false }; }
+    }
+
+    static string Xml(int id, DateTime t, Dictionary<string, string> d)
+    {
+        var data = string.Concat(d.Select(kv => "<Data Name='" + kv.Key + "'>" + SecurityElement.Escape(kv.Value) + "</Data>"));
+        return "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>" + id + "</EventID><Keywords>0x8020000000000000</Keywords>" +
+               "<TimeCreated SystemTime='" + t.ToUniversalTime().ToString("o") + "'/><EventRecordID>" + (rec++) + "</EventRecordID></System><EventData>" + data + "</EventData></Event>";
+    }
+    static AuditRecord Acc(string user, string path, DateTime t, int mask, string handle = "0x10", string lid = "0x1", string pid = "0x4", string proc = "")
+    {
+        return EventXml.Parse(Xml(4663, t, new Dictionary<string, string> {
+            {"SubjectUserName", user}, {"SubjectDomainName", "CONTOSO"}, {"SubjectLogonId", lid}, {"ObjectType", "File"}, {"ObjectName", path},
+            {"HandleId", handle}, {"AccessMask", "0x" + mask.ToString("x")}, {"ProcessId", pid}, {"ProcessName", proc} }));
+    }
+    static AuditRecord Del(string handle, DateTime t, string pid = "0x4")
+    {
+        return EventXml.Parse(Xml(4660, t, new Dictionary<string, string> { {"SubjectUserName", "u"}, {"HandleId", handle}, {"ProcessId", pid} }));
+    }
+    static AuditRecord Logon(string lid, string ip, string ws, DateTime t, string type = "3")
+    {
+        return EventXml.Parse(Xml(4624, t, new Dictionary<string, string> { {"TargetLogonId", lid}, {"IpAddress", ip}, {"WorkstationName", ws}, {"LogonType", type} }));
+    }
+    static List<ActivityRow> Run(Items items, AuditOptions o, params AuditRecord[] recs)
+    {
+        return Activity.Compress(new Classifier(o, items).Classify(recs), o.CollapseSeconds);
+    }
+    static ActivityRow Row(string user, string path, string action = "Opened")
+    {
+        return new ActivityRow { Time = DateTime.Now, LastTime = DateTime.Now, User = user, Path = path, Action = action };
+    }
+
+    static int Main(string[] args)
+    {
+        string outDir = args.Length > 1 ? args[1] : ".";
+        Directory.CreateDirectory(outDir);
+        var t0 = DateTime.Today.AddHours(10);
+
+        Console.WriteLine("#1 Collector after the Security log is cleared");
+        Check(CollectorState.LogWasCleared(617638, 42), "newest record ID below the saved one -> log was cleared");
+        Check(!CollectorState.LogWasCleared(617638, 855409), "newest record ID above the saved one -> normal");
+        Check(!CollectorState.LogWasCleared(0, 5), "first run (nothing saved) -> normal");
+        Check(!CollectorState.LogWasCleared(617638, null), "log unreadable -> no reset");
+        Check(CollectorState.EventsLost(t0, t0.AddHours(2)) && !CollectorState.EventsLost(t0, t0.AddHours(-2)), "warns when the log no longer reaches back to the last run");
+
+        Console.WriteLine();
+        Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
+        return fail == 0 ? 0 : 1;
+    }
+}
