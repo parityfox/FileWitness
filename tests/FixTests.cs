@@ -73,6 +73,11 @@ static class FixTests
         Check(object.ReferenceEquals(EventXml.Parse(Xml(4663, t0, new Dictionary<string, string> { {"SubjectUserName", "amy"} })).Get("SubjectUserName"), big.Get("SubjectUserName")), "repeated values share one string");
         Check(EventXml.Parse(Xml(4663, t0, new Dictionary<string, string> { {"ObjectName", ""} })).Get("ObjectName") == "", "empty <Data/> element");
 
+        Console.WriteLine("#4 Saved history keeps folder browsing; reports show it only when asked");
+        var hist = new List<ActivityRow> { Row(@"C\u", @"D:\S", Actions.FolderBrowsed), Row(@"C\u", @"D:\S\new", Actions.FolderChanged), Row(@"C\u", @"D:\S\a.txt") };
+        Check(Activity.Filter(hist, new AuditOptions()).Count == 1, "default: folder rows hidden");
+        Check(Activity.Filter(hist, new AuditOptions { IncludeFolderBrowse = true }).Count == 3, "'Include folder browsing': folder rows shown");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
