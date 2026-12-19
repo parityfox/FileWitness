@@ -90,6 +90,8 @@ FileWitness " + Version + @"  -  built by " + Company + @"
                 return 0;
             }
 
+            if (!demo && !Has(args, "/collect")) AppPaths.SecureDataDir(null);   // the collector secures it itself, with logging
+
             try
             {
                 if (Has(args, "/collect")) return RunCollect();

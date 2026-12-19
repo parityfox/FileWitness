@@ -52,6 +52,58 @@ namespace FileWitness
             }
         }
 
+        /// <summary>
+        /// Locks down the data folder. ProgramData lets every user create files in new subfolders, so someone who
+        /// can log on to the server could create tomorrow's history file (or the collector state) first and then
+        /// edit it. The folder gets an explicit ACL - SYSTEM and Administrators full control, Users read only, so a
+        /// browser running without admin rights can still open the reports - and any file or folder inside that is
+        /// owned by someone else is taken back.
+        /// </summary>
+        public static void SecureDataDir(Action<string> log)
+        {
+            try
+            {
+                Directory.CreateDirectory(DataDir);
+                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+
+                var want = new DirectorySecurity();
+                want.SetAccessRuleProtection(true, false);
+                want.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+                want.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+                want.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
+
+                var di = new DirectoryInfo(DataDir);
+                var cur = di.GetAccessControl(AccessControlSections.Access);
+                if (cur.GetSecurityDescriptorSddlForm(AccessControlSections.Access) != want.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
+                {
+                    di.SetAccessControl(want);
+                    if (log != null) log("Secured " + DataDir + " (only administrators and SYSTEM can change it)");
+                }
+
+                foreach (var path in Directory.EnumerateFileSystemEntries(DataDir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        bool dir = Directory.Exists(path);
+                        FileSystemSecurity fs = dir ? (FileSystemSecurity)Directory.GetAccessControl(path) : File.GetAccessControl(path);
+                        var owner = fs.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                        bool explicitRules = fs.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count > 0;
+                        if ((owner == null || owner == system || owner == admins) && !explicitRules && !fs.AreAccessRulesProtected) continue;
+                        fs.SetOwner(admins);
+                        foreach (FileSystemAccessRule r in fs.GetAccessRules(true, false, typeof(SecurityIdentifier))) fs.RemoveAccessRuleSpecific(r);
+                        fs.SetAccessRuleProtection(false, false);
+                        if (dir) Directory.SetAccessControl(path, (DirectorySecurity)fs); else File.SetAccessControl(path, (FileSecurity)fs);
+                        if (log != null) log("    [!] Reset owner and permissions of " + path + " (was owned by " + (owner != null ? owner.Value : "?") + ")");
+                    }
+                    catch (Exception ex) { if (log != null) log("    [!] Could not secure " + path + ": " + ex.Message); }
+                }
+            }
+            catch (Exception ex) { if (log != null) log("[!] Could not secure " + DataDir + ": " + ex.Message); }
+        }
+
         public static bool IsAdmin()
         {
             try { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); }
@@ -576,6 +628,7 @@ namespace FileWitness
     {
         public static void Run(int retentionDays, Action<string> log)
         {
+            AppPaths.SecureDataDir(log);
             Directory.CreateDirectory(AppPaths.ArchiveDir);
             long lastRecord = 0;
             DateTime from = DateTime.Now.AddDays(-30);
