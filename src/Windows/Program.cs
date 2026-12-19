@@ -61,6 +61,7 @@ FileWitness " + Version + @"  -  built by " + Company + @"
         [STAThread]
         public static int Main(string[] args)
         {
+            args = Util.FixArgs(args);   // a path ending in \ before a closing quote would otherwise swallow the next options
             bool cli = Has(args, "/collect") || Has(args, "/report") || Has(args, "/status") || Has(args, "/selftest") || Has(args, "/?") || Has(args, "/help");
             if (cli) { try { AttachConsole(-1); } catch { } }
 

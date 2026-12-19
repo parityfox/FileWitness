@@ -110,6 +110,13 @@ static class FixTests
         Check(de != null && de.Status == "Bereit" && de.LastResult == "2147942402" && !de.ResultOk, "German output: read by position, failure detected");
         Check(TaskState.Parse("") == null && new TaskState { LastResult = "267011" }.ResultOk, "empty output; 'has not run yet' is fine");
 
+        Console.WriteLine("#9 Command line: folder path ending in a backslash");
+        var fa = Util.FixArgs(new[] { "/report", "/hours", "1", "/path", "C:\\Users\\Administrator\\FWHR\" /out C:\\FWTest\\rep-slash" });
+        Check(string.Join("|", fa) == "/report|/hours|1|/path|C:\\Users\\Administrator\\FWHR|/out|C:\\FWTest\\rep-slash", "value and the swallowed /out are split apart", string.Join("|", fa));
+        var fb = Util.FixArgs(new[] { "/path", "D:\\Shares\\HR\" /out \"C:\\My Reports\" /open" });
+        Check(string.Join("|", fb) == "/path|D:\\Shares\\HR|/out|C:\\My Reports|/open", "quoted value with spaces after it", string.Join("|", fb));
+        Check(string.Join("|", Util.FixArgs(new[] { "/path", "D:\\Shares\\HR", "/user", "jdoe" })) == "/path|D:\\Shares\\HR|/user|jdoe", "normal arguments unchanged");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
