@@ -65,6 +65,14 @@ static class FixTests
         Check(!CollectorState.LogWasCleared(617638, null), "log unreadable -> no reset");
         Check(CollectorState.EventsLost(t0, t0.AddHours(2)) && !CollectorState.EventsLost(t0, t0.AddHours(-2)), "warns when the log no longer reaches back to the last run");
 
+        Console.WriteLine("#3 Parsing keeps only the fields FileWitness uses");
+        var big = EventXml.Parse(Xml(4663, t0, new Dictionary<string, string> { {"SubjectUserName", "amy"}, {"ObjectName", @"D:\a.txt"}, {"AccessList", "%%4416"}, {"ResourceAttributes", "S:AI"}, {"SubjectUserSid", "S-1-5-21-1"} }));
+        Check(big.Get("SubjectUserName") == "amy" && big.Get("ObjectName") == @"D:\a.txt", "needed fields kept");
+        Check(!big.Data.ContainsKey("AccessList") && !big.Data.ContainsKey("ResourceAttributes") && !big.Data.ContainsKey("SubjectUserSid"), "unused fields dropped");
+        Check(big.Id == 4663 && big.RecordId > 0 && big.Time.Date == t0.Date, "event ID, record ID and time still parsed");
+        Check(object.ReferenceEquals(EventXml.Parse(Xml(4663, t0, new Dictionary<string, string> { {"SubjectUserName", "amy"} })).Get("SubjectUserName"), big.Get("SubjectUserName")), "repeated values share one string");
+        Check(EventXml.Parse(Xml(4663, t0, new Dictionary<string, string> { {"ObjectName", ""} })).Get("ObjectName") == "", "empty <Data/> element");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
