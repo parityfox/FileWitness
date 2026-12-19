@@ -341,6 +341,9 @@ namespace FileWitness
                 if (!Directory.Exists(folder)) { log("    [!] Folder not found - skipped"); continue; }
                 var di = new DirectoryInfo(folder);
                 var sec = di.GetAccessControl(AccessControlSections.Audit);
+                // Replace FileWitness's rule instead of adding to it: AddAuditRule merges rights, so unticking
+                // "Who opens files" (or access-denied attempts) and enabling again would otherwise change nothing.
+                sec.RemoveAuditRule(Rule(BaseRights | FileSystemRights.ReadData, AuditFlags.Success | AuditFlags.Failure));
                 sec.AddAuditRule(Rule(rights, flags));
                 di.SetAccessControl(sec);
                 log("    OK - Everyone: " + rights + " [" + flags + "], inherited by all subfolders and files");
