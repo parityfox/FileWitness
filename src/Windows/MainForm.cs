@@ -742,7 +742,13 @@ namespace FileWitness
             _progress.Visible = true;
             UseWaitCursor = true;
             Log(label + "...");
-            Task.Factory.StartNew(() => work(Log)).ContinueWith(t =>
+            Action<string> progress = text =>
+            {
+                Log(text);
+                // show reading progress ("... 120,000 file events") next to the task name
+                if (text.TrimStart().StartsWith("...") || text.StartsWith("Reading")) SetStatusLater(label + "  -  " + text.Trim().TrimStart('.', ' '));
+            };
+            Task.Factory.StartNew(() => work(progress)).ContinueWith(t =>
             {
                 if (IsDisposed) return;
                 _busyCount = Math.Max(0, _busyCount - 1);
@@ -766,6 +772,12 @@ namespace FileWitness
                     if (onSuccess != null) onSuccess();
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void SetStatusLater(string text)
+        {
+            if (IsDisposed || Disposing) return;
+            try { BeginInvoke(new Action(() => { if (_busyCount > 0) _statusLabel.Text = text; })); } catch (InvalidOperationException) { }
         }
 
         private string PickFolder()

@@ -171,25 +171,66 @@ namespace FileWitness
 
     public static class EventXml
     {
+        /// <summary>The only event fields FileWitness uses. Everything else (AccessList, ResourceAttributes, ...) is dropped
+        /// while parsing, which keeps memory low when hundreds of thousands of events are read.</summary>
+        public static readonly HashSet<string> Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "SubjectUserName", "SubjectDomainName", "SubjectLogonId", "ObjectName", "ObjectType", "HandleId", "AccessMask",
+            "ProcessId", "ProcessName", "OldSd", "NewSd", "IpAddress", "WorkstationName", "TargetLogonId", "LogonType" };
+
+        // Values that repeat in almost every event (user, domain, process, mask...) share one string instance.
+        private static readonly HashSet<string> Pooled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "SubjectUserName", "SubjectDomainName", "SubjectLogonId", "ObjectType", "AccessMask", "ProcessId", "ProcessName", "LogonType", "TargetLogonId", "IpAddress", "WorkstationName" };
+        private static readonly Dictionary<string, string> Pool = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        private static string Share(string v)
+        {
+            lock (Pool)
+            {
+                string p;
+                if (Pool.TryGetValue(v, out p)) return p;
+                if (Pool.Count < 200000) Pool[v] = v;
+                return v;
+            }
+        }
+
+        private static readonly XmlReaderSettings Settings = new XmlReaderSettings { IgnoreWhitespace = true, IgnoreComments = true, DtdProcessing = DtdProcessing.Prohibit };
+
+        /// <summary>Parses one event's XML (as EventRecord.ToXml() returns it). Throws XmlException on malformed XML.</summary>
         public static AuditRecord Parse(string xml)
         {
-            var doc = new XmlDocument();
-            doc.LoadXml(xml);
             var r = new AuditRecord();
-            var sys = doc.SelectSingleNode("/*[local-name()='Event']/*[local-name()='System']");
-            if (sys != null)
+            using (var xr = XmlReader.Create(new StringReader(xml), Settings))
             {
-                var id = sys.SelectSingleNode("*[local-name()='EventID']");
-                if (id != null) r.Id = int.Parse(id.InnerText.Trim(), CultureInfo.InvariantCulture);
-                var rec = sys.SelectSingleNode("*[local-name()='EventRecordID']");
-                if (rec != null) r.RecordId = long.Parse(rec.InnerText.Trim(), CultureInfo.InvariantCulture);
-                var tc = sys.SelectSingleNode("*[local-name()='TimeCreated']") as XmlElement;
-                if (tc != null) r.Time = DateTimeOffset.Parse(tc.GetAttribute("SystemTime"), CultureInfo.InvariantCulture).LocalDateTime;
-                var kw = sys.SelectSingleNode("*[local-name()='Keywords']");
-                if (kw != null) r.Failure = (Util.Hex(kw.InnerText) & 0x10000000000000UL) != 0;
+                xr.MoveToContent();
+                while (!xr.EOF)
+                {
+                    if (xr.NodeType == XmlNodeType.Element)
+                    {
+                        switch (xr.LocalName)
+                        {
+                            case "EventID":
+                                r.Id = int.Parse(xr.ReadElementContentAsString().Trim(), CultureInfo.InvariantCulture);
+                                continue;
+                            case "EventRecordID":
+                                r.RecordId = long.Parse(xr.ReadElementContentAsString().Trim(), CultureInfo.InvariantCulture);
+                                continue;
+                            case "Keywords":
+                                r.Failure = (Util.Hex(xr.ReadElementContentAsString()) & 0x10000000000000UL) != 0;
+                                continue;
+                            case "TimeCreated":
+                                var st = xr.GetAttribute("SystemTime");
+                                if (!string.IsNullOrEmpty(st)) r.Time = DateTimeOffset.Parse(st, CultureInfo.InvariantCulture).LocalDateTime;
+                                break;
+                            case "Data":
+                                string name = xr.GetAttribute("Name");
+                                string value = xr.ReadElementContentAsString();
+                                if (name != null && Fields.Contains(name)) r.Data[name] = Pooled.Contains(name) ? Share(value) : value;
+                                continue;
+                        }
+                    }
+                    xr.Read();
+                }
             }
-            foreach (XmlElement d in doc.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']"))
-                r.Data[d.GetAttribute("Name")] = d.InnerText;
             return r;
         }
     }

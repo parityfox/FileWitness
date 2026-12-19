@@ -121,7 +121,7 @@ namespace FileWitness
             return "TimeCreated[@SystemTime>='" + Utc(from) + "' and @SystemTime<='" + Utc(to) + "']";
         }
 
-        private static int ReadInto(List<AuditRecord> list, string xpath, Action<string> log, string label, long minRecordId)
+        private static int ReadInto(List<AuditRecord> list, string xpath, Action<string> log, string label, long minRecordId, Func<AuditRecord, bool> keep = null)
         {
             int n = 0;
             var q = new EventLogQuery("Security", PathType.LogName, xpath);
@@ -136,8 +136,8 @@ namespace FileWitness
                         AuditRecord rec;
                         try { rec = EventXml.Parse(e.ToXml()); }
                         catch (Exception ex) { SkippedEvents++; if (SkippedEvents <= 3 && log != null) log("    [!] skipped unreadable event: " + ex.Message); continue; }
-                        list.Add(rec);
                         n++;
+                        if (keep == null || keep(rec)) list.Add(rec);
                         if (n % 20000 == 0 && log != null) log("    ... " + n.ToString("N0") + " " + label);
                     }
                 }
@@ -154,9 +154,15 @@ namespace FileWitness
             log("    " + files.ToString("N0") + " file events");
             int denied = ReadInto(list, "*[System[(EventID=4656) and band(Keywords,4503599627370496) and " + TimeClause(from, to) + "]]", log, "access-denied events", minRecordId);
             if (denied > 0) log("    " + denied.ToString("N0") + " access-denied events");
-            log("Reading network logons (to resolve client IP / computer name)");
-            int logons = ReadInto(list, "*[System[(EventID=4624) and " + TimeClause(from.AddHours(-logonLookbackHours), to) + "]]", log, "logons", 0);
-            log("    " + logons.ToString("N0") + " logon events");
+            // Only logons that file events point at are kept, and only the logon types that matter:
+            // 3 = network (share access), 2/10/11 = console, RDP and cached interactive sessions on the server itself.
+            var needed = new HashSet<string>(list.Select(r => r.Get("SubjectLogonId")).Where(id => id.Length > 0), StringComparer.OrdinalIgnoreCase);
+            log("Reading logons (to resolve client IP / computer name)");
+            int logons = needed.Count == 0 ? 0 : ReadInto(list,
+                "*[System[(EventID=4624) and " + TimeClause(from.AddHours(-logonLookbackHours), to) + "]] and " +
+                "*[EventData[Data[@Name='LogonType']='3' or Data[@Name='LogonType']='2' or Data[@Name='LogonType']='10' or Data[@Name='LogonType']='11']]",
+                log, "logons", 0, r => needed.Contains(r.Get("TargetLogonId")));
+            log("    " + logons.ToString("N0") + " logon events checked");
             return list;
         }
 
