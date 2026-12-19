@@ -397,6 +397,14 @@ namespace FileWitness
             log("Audit policy and Security log size were left as they are.");
         }
 
+        /// <summary>The collector task's state, or null when it is not installed.</summary>
+        public static TaskState CollectorTask()
+        {
+            string o;
+            if (Shell.Run("schtasks.exe", "/Query /TN \"" + AppPaths.TaskName + "\" /FO CSV /V /NH", out o) != 0) return null;
+            return TaskState.Parse(o) ?? new TaskState();
+        }
+
         public static string Status(IEnumerable<string> folders)
         {
             var sb = new StringBuilder();
@@ -415,14 +423,13 @@ namespace FileWitness
             }
             catch (Exception ex) { sb.AppendLine("Security log  cannot read: " + ex.Message); }
 
-            string o;
-            if (Shell.Run("schtasks.exe", "/Query /TN \"" + AppPaths.TaskName + "\" /FO LIST /V", out o) == 0)
+            var task = CollectorTask();
+            if (task != null)
             {
-                var keep = o.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                            .Where(l => l.StartsWith("Status:") || l.StartsWith("Last Run Time:") || l.StartsWith("Last Result:") || l.StartsWith("Next Run Time:"))
-                            .Select(l => "    " + System.Text.RegularExpressions.Regex.Replace(l, @"\s{2,}", " "));
                 sb.AppendLine("Collector     installed");
-                foreach (var l in keep) sb.AppendLine(l);
+                sb.AppendLine("    Status: " + task.Status);
+                sb.AppendLine("    Last run: " + task.LastRun + ", result " + task.LastResult);
+                sb.AppendLine("    Next run: " + task.NextRun);
             }
             else sb.AppendLine("Collector     not installed (history is limited to what the Security log holds)");
 
@@ -482,18 +489,9 @@ namespace FileWitness
             }
             catch (Exception ex) { list.Add(new StatusEntry(2, "Security log", "Cannot read: " + ex.Message)); }
 
-            string o;
-            if (Shell.Run("schtasks.exe", "/Query /TN \"" + AppPaths.TaskName + "\" /FO LIST /V", out o) == 0)
-            {
-                Func<string, string> field = name =>
-                {
-                    var line = o.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => l.StartsWith(name + ":"));
-                    return line == null ? "" : line.Substring(name.Length + 1).Trim();
-                };
-                string result = field("Last Result");
-                bool okRun = result == "0" || result == "267011" || result == "267009" || result.Length == 0;
-                list.Add(new StatusEntry(okRun ? 0 : 1, "History collector", "Installed - last run " + field("Last Run Time") + ", result " + result + ", next run " + field("Next Run Time")));
-            }
+            var task = AuditSetup.CollectorTask();
+            if (task != null)
+                list.Add(new StatusEntry(task.ResultOk ? 0 : 1, "History collector", "Installed - last run " + task.LastRun + ", result " + task.LastResult + ", next run " + task.NextRun));
             else list.Add(new StatusEntry(1, "History collector", "Not installed - history is limited to what the Security log holds"));
 
             foreach (var folder in folders)

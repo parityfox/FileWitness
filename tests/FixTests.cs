@@ -103,6 +103,13 @@ static class FixTests
                                              new ActivityRow { Time = t0.AddSeconds(5), LastTime = t0.AddSeconds(5), User = "u", Action = "Opened", Path = "p", Ip = "10.0.0.1" } }, 120);
         Check(blank.Count == 1 && blank[0].Ip == "10.0.0.1", "unknown client still merges and takes the known IP");
 
+        Console.WriteLine("#8 Collector task state on any Windows language");
+        var en = TaskState.Parse("\"MASTER\",\"\\FileWitness-Collector\",\"19-12-2026 23:31:00\",\"Ready\",\"Interactive/Background\",\"19-12-2026 22:31:01\",\"0\",\"SYSTEM\"\r\n");
+        Check(en != null && en.NextRun == "19-12-2026 23:31:00" && en.Status == "Ready" && en.LastRun == "19-12-2026 22:31:01" && en.LastResult == "0" && en.ResultOk, "English output");
+        var de = TaskState.Parse("\"SRV01\",\"\\FileWitness-Collector\",\"20.12.2026 00:31:00\",\"Bereit\",\"Interaktiv/Hintergrund\",\"19.12.2026 23:31:00\",\"2147942402\",\"SYSTEM\"");
+        Check(de != null && de.Status == "Bereit" && de.LastResult == "2147942402" && !de.ResultOk, "German output: read by position, failure detected");
+        Check(TaskState.Parse("") == null && new TaskState { LastResult = "267011" }.ResultOk, "empty output; 'has not run yet' is fine");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;

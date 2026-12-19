@@ -588,6 +588,31 @@ namespace FileWitness
         }
     }
 
+    /// <summary>The collector task's state, from `schtasks /Query /TN name /FO CSV /V /NH`.</summary>
+    public class TaskState
+    {
+        public string NextRun = "", Status = "", LastRun = "", LastResult = "";
+
+        /// <summary>Reads the CSV by column position (HostName, TaskName, Next Run Time, Status, Logon Mode, Last Run Time,
+        /// Last Result, ...), which stays the same on every Windows language, unlike the field names of /FO LIST.</summary>
+        public static TaskState Parse(string csv)
+        {
+            foreach (var line in (csv ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var f = ReportWriter.ParseCsvLine(line.Trim());
+                if (f.Count < 7) continue;
+                return new TaskState { NextRun = f[2].Trim(), Status = f[3].Trim(), LastRun = f[5].Trim(), LastResult = f[6].Trim() };
+            }
+            return null;
+        }
+
+        /// <summary>0 = success; 267009 (0x41301) = running now; 267011 (0x41303) = has not run yet.</summary>
+        public bool ResultOk
+        {
+            get { return LastResult.Length == 0 || LastResult == "0" || LastResult == "267009" || LastResult == "267011"; }
+        }
+    }
+
     /// <summary>Decisions about the collector's saved position in the Security log.</summary>
     public static class CollectorState
     {
