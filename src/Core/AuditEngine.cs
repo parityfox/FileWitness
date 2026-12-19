@@ -415,14 +415,21 @@ namespace FileWitness
             if (!string.IsNullOrWhiteSpace(o.UserFilter))
             {
                 string f = o.UserFilter.Trim();
-                if (!f.Contains("*") && !f.Contains("?")) f = "*" + f + "*";
-                q = q.Where(r => Wildcard.IsMatch(r.User, f));
+                if (f.Contains("*") || f.Contains("?")) q = q.Where(r => Wildcard.IsMatch(r.User, f));
+                else if (f.Contains("\\")) q = q.Where(r => string.Equals(r.User, f, StringComparison.OrdinalIgnoreCase));   // DOMAIN\user: that account only
+                else q = q.Where(r => r.User.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0);                              // part of a name
             }
             if (!string.IsNullOrWhiteSpace(o.PathFilter))
             {
                 string f = o.PathFilter.Trim();
-                if (!f.Contains("*") && !f.Contains("?")) f = f.TrimEnd('\\') + "*";
-                q = q.Where(r => Wildcard.IsMatch(r.Path, f));
+                if (f.Contains("*") || f.Contains("?")) q = q.Where(r => Wildcard.IsMatch(r.Path, f));
+                else
+                {
+                    // a folder or file: the item itself and everything under it, never a sibling that only starts the same (HR vs HR2)
+                    f = f.TrimEnd('\\');
+                    string under = f + "\\";
+                    q = q.Where(r => string.Equals(r.Path, f, StringComparison.OrdinalIgnoreCase) || r.Path.StartsWith(under, StringComparison.OrdinalIgnoreCase));
+                }
             }
             if (o.ActionFilter != null && o.ActionFilter.Count > 0) q = q.Where(r => o.ActionFilter.Contains(r.Action));
             // Saved history keeps folder browsing so that reports can include it; hide it unless asked for

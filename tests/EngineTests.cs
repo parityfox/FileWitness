@@ -136,7 +136,7 @@ static class EngineTests
         Check(Activity.Filter(rows, new AuditOptions { UserFilter = "ANITA" }).All(r => r.User.EndsWith("anita.rao")), "user filter case-insensitive partial");
         var hr = Activity.Filter(rows, new AuditOptions { PathFilter = @"D:\Shares\HR\" });
         Check(hr.Count > 0 && hr.All(r => r.Path.StartsWith(@"D:\Shares\HR\")), "folder filter with trailing backslash");
-        Check(Activity.Filter(rows, new AuditOptions { PathFilter = @"D:\Shares\H" }).Count >= hr.Count, "prefix filter");
+        Check(Activity.Filter(rows, new AuditOptions { PathFilter = @"D:\Shares\H*" }).Count >= hr.Count, "prefix filter (wildcard)");
         Check(Activity.Filter(rows, new AuditOptions { PathFilter = @"D:\Shares\[weird](x)" }).Count == 0, "regex special characters in filter are safe");
         Check(Activity.Filter(rows, new AuditOptions { ActionFilter = new HashSet<string> { Actions.Deleted } }).All(r => r.Action == Actions.Deleted), "action filter");
         Check(Wildcard.IsMatch("a.b", "a?b") && !Wildcard.IsMatch("ab", "a?b") && Wildcard.IsMatch(@"X\Y", @"x\*"), "wildcard ? * and backslash");
