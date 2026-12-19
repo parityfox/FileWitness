@@ -425,6 +425,8 @@ namespace FileWitness
                 q = q.Where(r => Wildcard.IsMatch(r.Path, f));
             }
             if (o.ActionFilter != null && o.ActionFilter.Count > 0) q = q.Where(r => o.ActionFilter.Contains(r.Action));
+            // Saved history keeps folder browsing so that reports can include it; hide it unless asked for
+            if (!o.IncludeFolderBrowse) q = q.Where(r => r.Action != Actions.FolderBrowsed && r.Action != Actions.FolderChanged);
             return q.ToList();
         }
     }

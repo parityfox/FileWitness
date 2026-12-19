@@ -46,7 +46,7 @@ namespace FileWitness
         private TextBox _userFilter, _pathFilter;
         private CheckBox _inclFolders, _inclNoise;
         private ListBox _recentReports;
-        private Label _logAge, _noReports;
+        private Label _logAge, _noReports, _noiseHint;
 
         // setup
         private FolderList _folders;
@@ -432,8 +432,8 @@ namespace FileWitness
             _srcLive = new Pill("Security log (recent)") { Selected = true };
             _srcArchive = new Pill("Saved history");
             var srcGroup = new List<Pill> { _srcLive, _srcArchive };
-            _srcLive.Click += (s, e) => SelectOne(srcGroup, _srcLive);
-            _srcArchive.Click += (s, e) => SelectOne(srcGroup, _srcArchive);
+            _srcLive.Click += (s, e) => { SelectOne(srcGroup, _srcLive); UpdateSourceOptions(); };
+            _srcArchive.Click += (s, e) => { SelectOne(srcGroup, _srcArchive); UpdateSourceOptions(); };
             _logAge = Hint("", 360);
             row("Read from", Flow(Theme.Panel, _srcLive, _srcArchive, _logAge));
 
@@ -446,7 +446,9 @@ namespace FileWitness
 
             _inclFolders = Check("Include folder browsing", false);
             _inclNoise = Check("Include temp files and system accounts", false);
-            row("Options", Flow(Theme.Panel, _inclFolders, _inclNoise));
+            _noiseHint = Hint("Saved history doesn't keep temp files or system accounts.", 300);
+            _noiseHint.Visible = false;
+            row("Options", Flow(Theme.Panel, _inclFolders, _inclNoise, _noiseHint));
 
             var buttons = Flow(Theme.Panel, Btn("Generate report", true, (s, e) => GenerateReport()), Btn("Open reports folder", false, (s, e) => OpenFolder(ReportsFolder()), false));
             buttons.Margin = new Padding(0, Theme.Px(16), 0, 0);
@@ -466,6 +468,14 @@ namespace FileWitness
             root.Controls.Add(recent, 1, 0);
             UpdateRange();
             return root;
+        }
+
+        private void UpdateSourceOptions()
+        {
+            bool archive = _srcArchive.Selected;
+            _inclNoise.Enabled = !archive;
+            if (archive) _inclNoise.Checked = false;
+            _noiseHint.Visible = archive;
         }
 
         private void DrawReportItem(object sender, DrawItemEventArgs e)

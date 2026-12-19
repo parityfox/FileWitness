@@ -590,6 +590,7 @@ namespace FileWitness
             }
             else if (req.FromArchive)
             {
+                if (req.Options.IncludeNoise) log("Note: temp files and system accounts are not kept in saved history; only the part read live from the Security log includes them.");
                 rows = DataSource.LoadHistory(req.From, req.To, req.Options, log);
             }
             else
@@ -658,7 +659,9 @@ namespace FileWitness
             var records = SecurityLogReader.Read(from, to, 72, log, lastRecord);
             long max = lastRecord;
             foreach (var r in records) if (r.Id != 4624 && r.RecordId > max) max = r.RecordId;
-            var rows = Activity.Compress(new Classifier(new AuditOptions(), new FileSystemItemStateProvider()).Classify(records), 120);
+            // Folder browsing is kept so that saved-history reports can include it; readers filter it out by default.
+            // Temp files and system accounts are not kept: they would multiply the size of the history.
+            var rows = Activity.Compress(new Classifier(new AuditOptions { IncludeFolderBrowse = true }, new FileSystemItemStateProvider()).Classify(records), 120);
             Archive.Append(AppPaths.ArchiveDir, rows);
             File.WriteAllText(AppPaths.StateFile, max.ToString(CultureInfo.InvariantCulture) + "|" + to.ToString("o", CultureInfo.InvariantCulture));
             int pruned = Archive.Prune(AppPaths.ArchiveDir, retentionDays);
