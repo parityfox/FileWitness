@@ -524,6 +524,24 @@ namespace FileWitness
         }
     }
 
+    /// <summary>Decisions about the collector's saved position in the Security log.</summary>
+    public static class CollectorState
+    {
+        /// <summary>True when the log was cleared since the last run: its newest record ID is below the one saved,
+        /// so record IDs restarted and the saved ID would skip every new event.</summary>
+        public static bool LogWasCleared(long savedRecordId, long? newestRecordId)
+        {
+            return savedRecordId > 0 && newestRecordId.HasValue && newestRecordId.Value < savedRecordId;
+        }
+
+        /// <summary>True when the oldest event still in the log is newer than the last collection,
+        /// so some events were overwritten (or cleared) before they could be saved.</summary>
+        public static bool EventsLost(DateTime? lastCollected, DateTime? oldestEvent)
+        {
+            return lastCollected.HasValue && oldestEvent.HasValue && oldestEvent.Value > lastCollected.Value;
+        }
+    }
+
     public static class Archive
     {
         public static string FileFor(string folder, DateTime day)

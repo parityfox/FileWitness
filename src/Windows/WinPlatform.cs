@@ -108,6 +108,19 @@ namespace FileWitness
             return list;
         }
 
+        /// <summary>Record ID of the newest event in the Security log, or null if it can't be read.</summary>
+        public static long? NewestRecordId()
+        {
+            try
+            {
+                var q = new EventLogQuery("Security", PathType.LogName, "*") { ReverseDirection = true };
+                using (var reader = new EventLogReader(q))
+                using (var e = reader.ReadEvent())
+                    return e != null ? e.RecordId : null;
+            }
+            catch { return null; }
+        }
+
         public static DateTime? OldestEventTime()
         {
             try
@@ -566,13 +579,22 @@ namespace FileWitness
             Directory.CreateDirectory(AppPaths.ArchiveDir);
             long lastRecord = 0;
             DateTime from = DateTime.Now.AddDays(-30);
+            DateTime? lastCollected = null;
             if (File.Exists(AppPaths.StateFile))
             {
                 var parts = File.ReadAllText(AppPaths.StateFile).Trim().Split('|');
                 long.TryParse(parts[0], out lastRecord);
                 DateTime t;
-                if (parts.Length > 1 && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t)) from = t.AddMinutes(-1);
+                if (parts.Length > 1 && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t)) { from = t.AddMinutes(-1); lastCollected = t; }
             }
+            // A cleared log restarts record IDs at 1: without this, every new event would be skipped as "already saved".
+            if (CollectorState.LogWasCleared(lastRecord, SecurityLogReader.NewestRecordId()))
+            {
+                log("[!] The Security log was cleared since the last run (record IDs restarted). Saving all events in it again.");
+                lastRecord = 0;
+            }
+            else if (CollectorState.EventsLost(lastCollected, SecurityLogReader.OldestEventTime()))
+                log("[!] The Security log no longer reaches back to the last run: events in between were overwritten before they could be saved. Increase the log size on the Setup page.");
             DateTime to = DateTime.Now;
             var records = SecurityLogReader.Read(from, to, 72, log, lastRecord);
             long max = lastRecord;
