@@ -389,12 +389,17 @@ namespace FileWitness
         public static List<ActivityRow> Compress(IEnumerable<ActivityRow> rows, int windowSeconds)
         {
             var result = new List<ActivityRow>();
-            var open = new Dictionary<string, ActivityRow>(StringComparer.OrdinalIgnoreCase);
+            // per user+action+path, the open row of each client (usually just one)
+            var open = new Dictionary<string, List<ActivityRow>>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in rows.OrderBy(x => x.Time))
             {
                 string key = r.User + "|" + r.Action + "|" + r.Path;
-                ActivityRow cur;
-                if (open.TryGetValue(key, out cur) && (r.Time - cur.LastTime).TotalSeconds <= windowSeconds)
+                List<ActivityRow> list;
+                if (!open.TryGetValue(key, out list)) open[key] = list = new List<ActivityRow>(1);
+                ActivityRow cur = null;
+                for (int i = list.Count - 1; i >= 0; i--)
+                    if ((r.Time - list[i].LastTime).TotalSeconds <= windowSeconds && SameClient(list[i], r)) { cur = list[i]; break; }
+                if (cur != null)
                 {
                     cur.Count += r.Count;
                     if (r.LastTime > cur.LastTime) cur.LastTime = r.LastTime;
@@ -404,9 +409,18 @@ namespace FileWitness
                 }
                 var copy = r.Clone();
                 result.Add(copy);
-                open[key] = copy;
+                list.RemoveAll(x => (r.Time - x.LastTime).TotalSeconds > windowSeconds);   // closed rows
+                list.Add(copy);
             }
             return result;
+        }
+
+        // Rows only merge when they don't come from two different known clients (blank = unknown, merges with anything)
+        private static bool SameClient(ActivityRow a, ActivityRow b)
+        {
+            if (a.Ip.Length > 0 && b.Ip.Length > 0 && !string.Equals(a.Ip, b.Ip, StringComparison.OrdinalIgnoreCase)) return false;
+            if (a.Workstation.Length > 0 && b.Workstation.Length > 0 && !string.Equals(a.Workstation, b.Workstation, StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
         }
 
         public static List<ActivityRow> Filter(IEnumerable<ActivityRow> rows, AuditOptions o)
