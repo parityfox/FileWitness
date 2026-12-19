@@ -161,6 +161,42 @@ namespace FileWitness
             return ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) ? r : 0;
         }
 
+        /// <summary>
+        /// Repairs command-line arguments broken by a folder path that ends in a backslash. Windows reads \" as an escaped
+        /// quote, so /path "C:\Shares\HR\" /out C:\Reports arrives as one argument: C:\Shares\HR" /out C:\Reports.
+        /// The part before the quote is kept as the value and the rest is split back into separate arguments.
+        /// </summary>
+        public static string[] FixArgs(string[] args)
+        {
+            var result = new List<string>();
+            foreach (var a in args ?? new string[0])
+            {
+                int q = a.IndexOf('"');
+                if (q < 0) { result.Add(a); continue; }
+                string value = a.Substring(0, q);
+                if (value.Length > 0) result.Add(value);
+                result.AddRange(SplitCommandLine(a.Substring(q + 1)));
+            }
+            return result.ToArray();
+        }
+
+        private static IEnumerable<string> SplitCommandLine(string s)
+        {
+            var sb = new StringBuilder();
+            bool inQ = false, any = false;
+            foreach (char c in s)
+            {
+                if (c == '"') { inQ = !inQ; any = true; continue; }
+                if (char.IsWhiteSpace(c) && !inQ)
+                {
+                    if (any || sb.Length > 0) { yield return sb.ToString(); sb.Length = 0; any = false; }
+                    continue;
+                }
+                sb.Append(c);
+            }
+            if (sb.Length > 0) yield return sb.ToString();
+        }
+
         public static string Leaf(string path)
         {
             if (string.IsNullOrEmpty(path)) return "";
