@@ -78,6 +78,20 @@ static class FixTests
         Check(Activity.Filter(hist, new AuditOptions()).Count == 1, "default: folder rows hidden");
         Check(Activity.Filter(hist, new AuditOptions { IncludeFolderBrowse = true }).Count == 3, "'Include folder browsing': folder rows shown");
 
+        Console.WriteLine("#5 Folder and user filters");
+        var fr = new List<ActivityRow> {
+            Row(@"CONTOSO\priya", @"C:\Users\Administrator\FWHR\doc-FWHR.txt"), Row(@"CONTOSO\priya2", @"C:\Users\Administrator\FWHR2\doc-FWHR2.txt"),
+            Row(@"CONTOSO\priya", @"D:\Shares\Finance\Budget.xlsx"), Row(@"CONTOSO\priya", @"D:\Shares\Finance\Budget.xlsx.bak"),
+            Row(@"CONTOSO\amy", @"C:\Users\Administrator\FWHR") };
+        var p1 = Activity.Filter(fr, new AuditOptions { PathFilter = @"C:\Users\Administrator\FWHR" });
+        Check(p1.Count == 2 && p1.All(r => !r.Path.Contains("FWHR2")), "folder FWHR: the folder and its files, not FWHR2", string.Join(", ", p1.Select(r => r.Path)));
+        Check(Activity.Filter(fr, new AuditOptions { PathFilter = @"c:\users\administrator\fwhr\" }).Count == 2, "trailing backslash and case don't matter");
+        Check(Activity.Filter(fr, new AuditOptions { PathFilter = @"D:\Shares\Finance\Budget.xlsx" }).Count == 1, "file Budget.xlsx: not Budget.xlsx.bak");
+        Check(Activity.Filter(fr, new AuditOptions { PathFilter = @"C:\Users\Administrator\FWHR*" }).Count == 3, "wildcard still matches by prefix");
+        Check(Activity.Filter(fr, new AuditOptions { UserFilter = @"CONTOSO\priya" }).All(r => r.User == @"CONTOSO\priya"), "user CONTOSO\\priya: not priya2");
+        Check(Activity.Filter(fr, new AuditOptions { UserFilter = "PRIYA" }).Count == 4, "a bare name still matches part of a user name");
+        Check(Activity.Filter(fr, new AuditOptions { UserFilter = @"contoso\pri*" }).Count == 4, "user wildcard");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
