@@ -293,7 +293,7 @@ namespace FileWitness
 
         public Classifier(AuditOptions options, IItemStateProvider items) { _o = options; _items = items; }
 
-        private class Logon { public string Ip; public string Ws; }
+        private class Logon { public string Ip; public string Ws; public string Type; }
 
         private static string AccessNames(ulong m)
         {
@@ -319,12 +319,18 @@ namespace FileWitness
         {
             string lid = r.Get("SubjectLogonId");
             Logon lg;
-            string ip = "", ws = "";
-            if (lid.Length > 0 && logons.TryGetValue(lid, out lg)) { ip = lg.Ip; ws = lg.Ws; }
+            string ip = "", ws = "", type = "";
+            if (lid.Length > 0 && logons.TryGetValue(lid, out lg)) { ip = lg.Ip; ws = lg.Ws; type = lg.Type; }
             string procName = r.Get("ProcessName");
             ulong pid = Util.Hex(r.Get("ProcessId"));
             string proc = (pid == 4 || procName.Length == 0 || procName == "-") ? Smb : Util.Leaf(procName);
-            if (ip.Length == 0 && proc != Smb) ip = "Local (on server)";
+            if (proc != Smb)
+            {
+                // A program running on the server itself. In a Remote Desktop session (logon type 10) the logon carries the
+                // RDP client's address: say so, so it isn't read as access over the file share.
+                if (type == "10") ip = ip.Length > 0 ? "On server (RDP from " + ip + ")" : "On server (RDP)";
+                else if (ip.Length == 0 || type == "2" || type == "11") ip = "Local (on server)";
+            }
             return new ActivityRow
             {
                 Time = r.Time, LastTime = r.Time,
@@ -349,7 +355,7 @@ namespace FileWitness
                     if (ip.StartsWith("::ffff:", StringComparison.OrdinalIgnoreCase)) ip = ip.Substring(7);
                     string ws = r.Get("WorkstationName"); if (ws == "-") ws = "";
                     string lid = r.Get("TargetLogonId");
-                    if (lid.Length > 0) logons[lid] = new Logon { Ip = ip, Ws = ws };
+                    if (lid.Length > 0) logons[lid] = new Logon { Ip = ip, Ws = ws, Type = r.Get("LogonType") };
                     continue;
                 }
                 if (r.Id == 4660)

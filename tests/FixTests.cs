@@ -145,6 +145,18 @@ static class FixTests
         Check(Run(new Items(), new AuditOptions { IgnoreOwnProcess = false },
             Acc("amy", @"D:\S\selftest.txt", t0, 0x1, "0x77", "0x1", "0x1a2c", @"C:\Program Files\FileWitness\FileWitness.exe")).Count == 1, "self-test sees its own operations");
 
+        Console.WriteLine("#17 Activity in an RDP session");
+        var rdp = Run(new Items(), new AuditOptions(),
+            Logon("0xR", "10.8.9.103", "SAIS-MAC", t0.AddMinutes(-30), "10"), Logon("0xN", "10.0.0.7", "PC-7", t0.AddMinutes(-5), "3"),
+            Acc("administrator", @"D:\S\rdp.txt", t0, 0x1, "0x80", "0xR", "0x1a2c", @"C:\Windows\explorer.exe"),
+            Acc("priya", @"D:\S\share.txt", t0, 0x1, "0x81", "0xN"));
+        var r1 = rdp.FirstOrDefault(r => r.Path.EndsWith("rdp.txt")); var r2 = rdp.FirstOrDefault(r => r.Path.EndsWith("share.txt"));
+        Check(r1 != null && r1.Ip == "On server (RDP from 10.8.9.103)" && r1.Workstation == "SAIS-MAC", "local program in an RDP session -> 'On server (RDP from ...)'", r1 == null ? "missing" : r1.Ip);
+        Check(r2 != null && r2.Ip == "10.0.0.7" && r2.Process == "Network share (SMB)", "share access keeps the client IP");
+        var con = Run(new Items(), new AuditOptions(), Logon("0xC", "", "", t0.AddMinutes(-5), "2"),
+            Acc("administrator", @"D:\S\console.txt", t0, 0x1, "0x82", "0xC", "0x1a2c", @"C:\Windows\notepad.exe"));
+        Check(con.Count == 1 && con[0].Ip == "Local (on server)", "console session -> 'Local (on server)'");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
