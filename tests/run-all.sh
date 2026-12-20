@@ -6,6 +6,7 @@ API=/usr/lib/mono/4.5-api
 OUT=/tmp/fsa-tests; rm -rf "$OUT" /tmp/FileWitness-demo; mkdir -p "$OUT"
 echo "== Build";            ../build.sh
 echo "== Engine tests";     mcs -nologo -out:$OUT/engine.exe ../src/Core/AuditEngine.cs ../src/Core/DemoData.cs EngineTests.cs 2>/dev/null; mono $OUT/engine.exe ../src/report-template.html $OUT
+echo "== Fix tests";        mcs -nologo -out:$OUT/fix.exe ../src/Core/AuditEngine.cs FixTests.cs 2>/dev/null; mono $OUT/fix.exe ../src/report-template.html $OUT
 echo "== Scenario test";    mcs -nologo -out:$OUT/harness.exe ../src/Core/AuditEngine.cs Harness.cs 2>/dev/null; mono $OUT/harness.exe $OUT/sample.html ../src/report-template.html | tail -1
 echo "== IE11 / ES5 check"; NODE_PATH=/tmp/jsck/node_modules node ie11_check.js ../src/report-template.html
 echo "== Browser tests";    python3 report_browser_test.py $OUT

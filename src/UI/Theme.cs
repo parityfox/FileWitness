@@ -187,6 +187,8 @@ namespace FileWitness
         public bool Selected;
         public bool OnDark;
         public Color Dot = Color.Empty;
+        /// <summary>Drawn faded: used for action chips whose rows are hidden.</summary>
+        public bool Dimmed;
         private bool _hover;
 
         public Pill(string text)
@@ -226,6 +228,7 @@ namespace FileWitness
                 fill = Selected ? Theme.Accent : Color.White;
                 border = Selected ? Theme.Accent : (_hover ? Theme.Accent : Theme.Line);
                 ink = Selected ? Color.White : Theme.Ink;
+                if (Dimmed && !Selected) { fill = Theme.Bg; border = _hover ? Theme.Accent : Theme.Line; ink = Theme.Muted; }
             }
             using (var path = Theme.Round(r, r.Height / 2))
             using (var b = new SolidBrush(fill))
@@ -237,11 +240,16 @@ namespace FileWitness
             int x = Theme.Px(13);
             if (!Dot.IsEmpty)
             {
-                using (var db = new SolidBrush(Dot)) g.FillEllipse(db, x, Height / 2f - Theme.Px(4.5f), Theme.Px(9), Theme.Px(9));
+                var dot = Dimmed && !Selected ? Color.FromArgb(70, Dot) : Dot;
+                using (var db = new SolidBrush(dot)) g.FillEllipse(db, x, Height / 2f - Theme.Px(4.5f), Theme.Px(9), Theme.Px(9));
                 x += Theme.Px(15);
             }
             using (var f = Selected && OnDark ? Theme.Semibold(9f) : Theme.F(9f))
                 Theme.DrawText(g, Text, f, ink, new Rectangle(x, 0, Width - x, Height), TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            if (Dimmed && !Selected)
+                using (var pen = new Pen(Theme.Muted, Theme.Px(1)))   // strike-through: this action is hidden
+                    g.DrawLine(pen, x, Height / 2f, x + TextRenderer.MeasureText(Text, Font).Width - Theme.Px(6), Height / 2f);
+            base.OnPaint(e);
         }
     }
 
@@ -267,6 +275,26 @@ namespace FileWitness
             FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(29, 72, 184) : Theme.AccentSoft;
             FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(24, 60, 156) : Color.FromArgb(214, 225, 250);
             Margin = new Padding(Theme.Px(4));
+        }
+
+        /// <summary>A disabled flat button looked exactly like an enabled one; give it clearly faded colours.</summary>
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            if (Enabled)
+            {
+                BackColor = Primary ? Theme.Accent : Color.White;
+                ForeColor = Primary ? Color.White : Theme.Ink;
+                FlatAppearance.BorderColor = Primary ? Theme.Accent : Color.FromArgb(208, 213, 221);
+                Cursor = Cursors.Hand;
+            }
+            else
+            {
+                BackColor = Primary ? Color.FromArgb(171, 190, 232) : Theme.Bg;
+                ForeColor = Primary ? Color.FromArgb(240, 244, 252) : Theme.Muted;
+                FlatAppearance.BorderColor = Primary ? Color.FromArgb(171, 190, 232) : Theme.Line;
+                Cursor = Cursors.Default;
+            }
+            base.OnEnabledChanged(e);
         }
     }
 

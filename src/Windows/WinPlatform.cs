@@ -52,6 +52,58 @@ namespace FileWitness
             }
         }
 
+        /// <summary>
+        /// Locks down the data folder. ProgramData lets every user create files in new subfolders, so someone who
+        /// can log on to the server could create tomorrow's history file (or the collector state) first and then
+        /// edit it. The folder gets an explicit ACL - SYSTEM and Administrators full control, Users read only, so a
+        /// browser running without admin rights can still open the reports - and any file or folder inside that is
+        /// owned by someone else is taken back.
+        /// </summary>
+        public static void SecureDataDir(Action<string> log)
+        {
+            try
+            {
+                Directory.CreateDirectory(DataDir);
+                var system = new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null);
+                var admins = new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null);
+                var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
+                const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
+
+                var want = new DirectorySecurity();
+                want.SetAccessRuleProtection(true, false);
+                want.AddAccessRule(new FileSystemAccessRule(system, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+                want.AddAccessRule(new FileSystemAccessRule(admins, FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
+                want.AddAccessRule(new FileSystemAccessRule(users, FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
+
+                var di = new DirectoryInfo(DataDir);
+                var cur = di.GetAccessControl(AccessControlSections.Access);
+                if (cur.GetSecurityDescriptorSddlForm(AccessControlSections.Access) != want.GetSecurityDescriptorSddlForm(AccessControlSections.Access))
+                {
+                    di.SetAccessControl(want);
+                    if (log != null) log("Secured " + DataDir + " (only administrators and SYSTEM can change it)");
+                }
+
+                foreach (var path in Directory.EnumerateFileSystemEntries(DataDir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        bool dir = Directory.Exists(path);
+                        FileSystemSecurity fs = dir ? (FileSystemSecurity)Directory.GetAccessControl(path) : File.GetAccessControl(path);
+                        var owner = fs.GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier;
+                        bool explicitRules = fs.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count > 0;
+                        if ((owner == null || owner == system || owner == admins) && !explicitRules && !fs.AreAccessRulesProtected) continue;
+                        fs.SetOwner(admins);
+                        foreach (FileSystemAccessRule r in fs.GetAccessRules(true, false, typeof(SecurityIdentifier))) fs.RemoveAccessRuleSpecific(r);
+                        fs.SetAccessRuleProtection(false, false);
+                        if (dir) Directory.SetAccessControl(path, (DirectorySecurity)fs); else File.SetAccessControl(path, (FileSecurity)fs);
+                        if (log != null) log("    [!] Reset owner and permissions of " + path + " (was owned by " + (owner != null ? owner.Value : "?") + ")");
+                    }
+                    catch (Exception ex) { if (log != null) log("    [!] Could not secure " + path + ": " + ex.Message); }
+                }
+            }
+            catch (Exception ex) { if (log != null) log("[!] Could not secure " + DataDir + ": " + ex.Message); }
+        }
+
         public static bool IsAdmin()
         {
             try { return new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator); }
@@ -69,7 +121,7 @@ namespace FileWitness
             return "TimeCreated[@SystemTime>='" + Utc(from) + "' and @SystemTime<='" + Utc(to) + "']";
         }
 
-        private static int ReadInto(List<AuditRecord> list, string xpath, Action<string> log, string label, long minRecordId)
+        private static int ReadInto(List<AuditRecord> list, string xpath, Action<string> log, string label, long minRecordId, Func<AuditRecord, bool> keep = null)
         {
             int n = 0;
             var q = new EventLogQuery("Security", PathType.LogName, xpath);
@@ -84,8 +136,8 @@ namespace FileWitness
                         AuditRecord rec;
                         try { rec = EventXml.Parse(e.ToXml()); }
                         catch (Exception ex) { SkippedEvents++; if (SkippedEvents <= 3 && log != null) log("    [!] skipped unreadable event: " + ex.Message); continue; }
-                        list.Add(rec);
                         n++;
+                        if (keep == null || keep(rec)) list.Add(rec);
                         if (n % 20000 == 0 && log != null) log("    ... " + n.ToString("N0") + " " + label);
                     }
                 }
@@ -102,10 +154,29 @@ namespace FileWitness
             log("    " + files.ToString("N0") + " file events");
             int denied = ReadInto(list, "*[System[(EventID=4656) and band(Keywords,4503599627370496) and " + TimeClause(from, to) + "]]", log, "access-denied events", minRecordId);
             if (denied > 0) log("    " + denied.ToString("N0") + " access-denied events");
-            log("Reading network logons (to resolve client IP / computer name)");
-            int logons = ReadInto(list, "*[System[(EventID=4624) and " + TimeClause(from.AddHours(-logonLookbackHours), to) + "]]", log, "logons", 0);
-            log("    " + logons.ToString("N0") + " logon events");
+            // Only logons that file events point at are kept, and only the logon types that matter:
+            // 3 = network (share access), 2/10/11 = console, RDP and cached interactive sessions on the server itself.
+            var needed = new HashSet<string>(list.Select(r => r.Get("SubjectLogonId")).Where(id => id.Length > 0), StringComparer.OrdinalIgnoreCase);
+            log("Reading logons (to resolve client IP / computer name)");
+            int logons = needed.Count == 0 ? 0 : ReadInto(list,
+                "*[System[(EventID=4624) and " + TimeClause(from.AddHours(-logonLookbackHours), to) + "]] and " +
+                "*[EventData[Data[@Name='LogonType']='3' or Data[@Name='LogonType']='2' or Data[@Name='LogonType']='10' or Data[@Name='LogonType']='11']]",
+                log, "logons", 0, r => needed.Contains(r.Get("TargetLogonId")));
+            log("    " + logons.ToString("N0") + " logon events checked");
             return list;
+        }
+
+        /// <summary>Record ID of the newest event in the Security log, or null if it can't be read.</summary>
+        public static long? NewestRecordId()
+        {
+            try
+            {
+                var q = new EventLogQuery("Security", PathType.LogName, "*") { ReverseDirection = true };
+                using (var reader = new EventLogReader(q))
+                using (var e = reader.ReadEvent())
+                    return e != null ? e.RecordId : null;
+            }
+            catch { return null; }
         }
 
         public static DateTime? OldestEventTime()
@@ -270,6 +341,9 @@ namespace FileWitness
                 if (!Directory.Exists(folder)) { log("    [!] Folder not found - skipped"); continue; }
                 var di = new DirectoryInfo(folder);
                 var sec = di.GetAccessControl(AccessControlSections.Audit);
+                // Replace FileWitness's rule instead of adding to it: AddAuditRule merges rights, so unticking
+                // "Who opens files" (or access-denied attempts) and enabling again would otherwise change nothing.
+                sec.RemoveAuditRule(Rule(BaseRights | FileSystemRights.ReadData, AuditFlags.Success | AuditFlags.Failure));
                 sec.AddAuditRule(Rule(rights, flags));
                 di.SetAccessControl(sec);
                 log("    OK - Everyone: " + rights + " [" + flags + "], inherited by all subfolders and files");
@@ -323,8 +397,87 @@ namespace FileWitness
             log("Audit policy and Security log size were left as they are.");
         }
 
+        /// <summary>
+        /// The settings this server has now, for the Setup page: what FileWitness's rule on the audited folders covers
+        /// (reads, access-denied attempts), the Security log size and whether the collector task is installed.
+        /// </summary>
+        public static SetupOptions ReadCurrent(IEnumerable<string> folders)
+        {
+            var cur = new SetupOptions { AuditReads = false, AuditFailures = false, InstallCollector = CollectorTask() != null };
+            bool found = false;
+            foreach (var f in folders)
+            {
+                try
+                {
+                    if (!Directory.Exists(f)) continue;
+                    var sec = new DirectoryInfo(f).GetAccessControl(AccessControlSections.Audit);
+                    foreach (FileSystemAuditRule r in sec.GetAuditRules(true, true, typeof(SecurityIdentifier)))
+                    {
+                        if (!Everyone.Equals(r.IdentityReference) || (r.FileSystemRights & BaseRights) == 0) continue;
+                        found = true;
+                        if ((r.FileSystemRights & FileSystemRights.ReadData) != 0) cur.AuditReads = true;
+                        if ((r.AuditFlags & AuditFlags.Failure) != 0) cur.AuditFailures = true;
+                    }
+                }
+                catch { }
+            }
+            if (!found) { cur.AuditReads = true; cur.AuditFailures = false; }   // nothing set up yet: keep the defaults
+            try
+            {
+                using (var cfg = new EventLogConfiguration("Security"))
+                {
+                    long mb = cfg.MaximumSizeInBytes / 1048576;
+                    if (mb > 0) cur.LogSizeMB = (int)Math.Max(512, Math.Min(65536, mb));
+                }
+            }
+            catch { }
+            return cur;
+        }
+
+        /// <summary>
+        /// The nearest parent folder that has an explicit audit rule this inherited rule could come from, or null when no
+        /// parent has one any more (a left-over inherited copy, e.g. after a drive-wide rule was removed at the top only).
+        /// </summary>
+        public static string InheritedFrom(string folder, FileSystemAuditRule rule)
+        {
+            try
+            {
+                for (var dir = Directory.GetParent(folder.TrimEnd('\\')); dir != null; dir = dir.Parent)
+                {
+                    foreach (FileSystemAuditRule p in dir.GetAccessControl(AccessControlSections.Audit).GetAuditRules(true, false, typeof(SecurityIdentifier)))
+                        if (p.IdentityReference.Equals(rule.IdentityReference) && (p.AuditFlags & rule.AuditFlags) != 0 &&
+                            (p.FileSystemRights & rule.FileSystemRights) != 0 && (p.InheritanceFlags & InheritanceFlags.ContainerInherit) != 0)
+                            return dir.FullName;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>One audit rule as text, saying where an inherited one comes from. level: 0 ok, 1 warning.</summary>
+        public static string DescribeRule(string folder, FileSystemAuditRule r, ICollection<string> audited, out int level)
+        {
+            level = 0;
+            string text = r.FileSystemRights + " [" + r.AuditFlags + "]";
+            if (!r.IsInherited) return text;
+            string from = InheritedFrom(folder, r);
+            if (from == null) { level = 1; return text + " (inherited, but no parent folder has this rule any more - a left-over; remove auditing and enable it again to clean it up)"; }
+            bool listed = audited.Any(a => string.Equals(a.TrimEnd('\\'), from.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+            if (!listed) { level = 1; return text + " (inherited from " + from + ", which is not in the audited list: everything under it is being logged)"; }
+            return text + " (inherited from " + from + ")";
+        }
+
+        /// <summary>The collector task's state, or null when it is not installed.</summary>
+        public static TaskState CollectorTask()
+        {
+            string o;
+            if (Shell.Run("schtasks.exe", "/Query /TN \"" + AppPaths.TaskName + "\" /FO CSV /V /NH", out o) != 0) return null;
+            return TaskState.Parse(o) ?? new TaskState();
+        }
+
         public static string Status(IEnumerable<string> folders)
         {
+            var folderList = folders.ToList();
             var sb = new StringBuilder();
             sb.AppendLine("Server: " + Environment.MachineName);
             sb.AppendLine("Audit policy  " + PolicySetting(FileSystemGuid));
@@ -341,14 +494,13 @@ namespace FileWitness
             }
             catch (Exception ex) { sb.AppendLine("Security log  cannot read: " + ex.Message); }
 
-            string o;
-            if (Shell.Run("schtasks.exe", "/Query /TN \"" + AppPaths.TaskName + "\" /FO LIST /V", out o) == 0)
+            var task = CollectorTask();
+            if (task != null)
             {
-                var keep = o.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                            .Where(l => l.StartsWith("Status:") || l.StartsWith("Last Run Time:") || l.StartsWith("Last Result:") || l.StartsWith("Next Run Time:"))
-                            .Select(l => "    " + System.Text.RegularExpressions.Regex.Replace(l, @"\s{2,}", " "));
                 sb.AppendLine("Collector     installed");
-                foreach (var l in keep) sb.AppendLine(l);
+                sb.AppendLine("    Status: " + task.Status);
+                sb.AppendLine("    Last run: " + task.LastRun + ", result " + task.LastResult);
+                sb.AppendLine("    Next run: " + task.NextRun);
             }
             else sb.AppendLine("Collector     not installed (history is limited to what the Security log holds)");
 
@@ -365,7 +517,8 @@ namespace FileWitness
                     {
                         string name;
                         try { name = r.IdentityReference.Translate(typeof(NTAccount)).Value; } catch { name = r.IdentityReference.Value; }
-                        sb.AppendLine(string.Format("    {0,-24} {1} [{2}]{3}", name, r.FileSystemRights, r.AuditFlags, r.IsInherited ? " (inherited)" : ""));
+                        int lvl;
+                        sb.AppendLine(string.Format("    {0,-24} {1}", name, DescribeRule(folder, r, folderList, out lvl)));
                     }
                 }
                 catch (Exception ex) { sb.AppendLine("    [!] " + ex.Message); }
@@ -386,6 +539,7 @@ namespace FileWitness
     {
         public static List<StatusEntry> Run(IEnumerable<string> folders)
         {
+            var folderList = folders.ToList();
             var list = new List<StatusEntry>();
             foreach (var pair in new[] { new[] { AuditSetup.FileSystemGuid, "Audit policy: File System" }, new[] { AuditSetup.LogonGuid, "Audit policy: Logon" } })
             {
@@ -408,18 +562,9 @@ namespace FileWitness
             }
             catch (Exception ex) { list.Add(new StatusEntry(2, "Security log", "Cannot read: " + ex.Message)); }
 
-            string o;
-            if (Shell.Run("schtasks.exe", "/Query /TN \"" + AppPaths.TaskName + "\" /FO LIST /V", out o) == 0)
-            {
-                Func<string, string> field = name =>
-                {
-                    var line = o.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => l.StartsWith(name + ":"));
-                    return line == null ? "" : line.Substring(name.Length + 1).Trim();
-                };
-                string result = field("Last Result");
-                bool okRun = result == "0" || result == "267011" || result == "267009" || result.Length == 0;
-                list.Add(new StatusEntry(okRun ? 0 : 1, "History collector", "Installed - last run " + field("Last Run Time") + ", result " + result + ", next run " + field("Next Run Time")));
-            }
+            var task = AuditSetup.CollectorTask();
+            if (task != null)
+                list.Add(new StatusEntry(task.ResultOk ? 0 : 1, "History collector", "Installed - last run " + task.LastRun + ", result " + task.LastResult + ", next run " + task.NextRun));
             else list.Add(new StatusEntry(1, "History collector", "Not installed - history is limited to what the Security log holds"));
 
             foreach (var folder in folders)
@@ -430,7 +575,12 @@ namespace FileWitness
                     var sec = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Audit);
                     var rules = sec.GetAuditRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAuditRule>().ToList();
                     if (rules.Count == 0) list.Add(new StatusEntry(2, folder, "No audit rules - nothing in this folder is being logged"));
-                    else list.Add(new StatusEntry(0, folder, string.Join("; ", rules.Select(r => r.FileSystemRights + " [" + r.AuditFlags + "]" + (r.IsInherited ? " (inherited)" : "")))));
+                    else
+                    {
+                        int worst = 0;
+                        var parts = rules.Select(r => { int l; var t = AuditSetup.DescribeRule(folder, r, folderList, out l); worst = Math.Max(worst, l); return t; }).ToList();
+                        list.Add(new StatusEntry(worst, folder, string.Join("; ", parts)));
+                    }
                 }
                 catch (Exception ex) { list.Add(new StatusEntry(2, folder, ex.Message)); }
             }
@@ -519,6 +669,7 @@ namespace FileWitness
             }
             else if (req.FromArchive)
             {
+                if (req.Options.IncludeNoise) log("Note: temp files and system accounts are not kept in saved history; only the part read live from the Security log includes them.");
                 rows = DataSource.LoadHistory(req.From, req.To, req.Options, log);
             }
             else
@@ -563,21 +714,34 @@ namespace FileWitness
     {
         public static void Run(int retentionDays, Action<string> log)
         {
+            AppPaths.SecureDataDir(log);
             Directory.CreateDirectory(AppPaths.ArchiveDir);
             long lastRecord = 0;
             DateTime from = DateTime.Now.AddDays(-30);
+            DateTime? lastCollected = null;
             if (File.Exists(AppPaths.StateFile))
             {
                 var parts = File.ReadAllText(AppPaths.StateFile).Trim().Split('|');
                 long.TryParse(parts[0], out lastRecord);
                 DateTime t;
-                if (parts.Length > 1 && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t)) from = t.AddMinutes(-1);
+                if (parts.Length > 1 && DateTime.TryParse(parts[1], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out t)) { from = t.AddMinutes(-1); lastCollected = t; }
             }
-            DateTime to = DateTime.Now;
+            // A cleared log restarts record IDs at 1: without this, every new event would be skipped as "already saved".
+            if (CollectorState.LogWasCleared(lastRecord, SecurityLogReader.NewestRecordId()))
+            {
+                log("[!] The Security log was cleared since the last run (record IDs restarted). Saving all events in it again.");
+                lastRecord = 0;
+            }
+            else if (CollectorState.EventsLost(lastCollected, SecurityLogReader.OldestEventTime()))
+                log("[!] The Security log no longer reaches back to the last run: events in between were overwritten before they could be saved. Increase the log size on the Setup page.");
+            DateTime to = CollectorState.BatchEnd(DateTime.Now);   // complete 4663 + 4660 pairs only; the rest waits for the next run
             var records = SecurityLogReader.Read(from, to, 72, log, lastRecord);
+            records.RemoveAll(r => r.Time > to);
             long max = lastRecord;
             foreach (var r in records) if (r.Id != 4624 && r.RecordId > max) max = r.RecordId;
-            var rows = Activity.Compress(new Classifier(new AuditOptions(), new FileSystemItemStateProvider()).Classify(records), 120);
+            // Folder browsing is kept so that saved-history reports can include it; readers filter it out by default.
+            // Temp files and system accounts are not kept: they would multiply the size of the history.
+            var rows = Activity.Compress(new Classifier(new AuditOptions { IncludeFolderBrowse = true }, new FileSystemItemStateProvider()).Classify(records), 120);
             Archive.Append(AppPaths.ArchiveDir, rows);
             File.WriteAllText(AppPaths.StateFile, max.ToString(CultureInfo.InvariantCulture) + "|" + to.ToString("o", CultureInfo.InvariantCulture));
             int pruned = Archive.Prune(AppPaths.ArchiveDir, retentionDays);
@@ -684,7 +848,8 @@ namespace FileWitness
                 {
                     System.Threading.Thread.Sleep(attempt == 0 ? 2000 : 1500);
                     var records = SecurityLogReader.Read(start, DateTime.Now.AddSeconds(5), 1, s => { });
-                    rows = Activity.Compress(new Classifier(new AuditOptions(), new FileSystemItemStateProvider()).Classify(records), 120)
+                    // the test's own file operations run inside FileWitness.exe, so don't skip them as our own activity
+                    rows = Activity.Compress(new Classifier(new AuditOptions { IgnoreOwnProcess = false }, new FileSystemItemStateProvider()).Classify(records), 120)
                         .Where(r => r.Path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (has(fRead, Actions.Opened) && has(fDel, Actions.Deleted) && has(fRen, Actions.MovedRenamed) && has(fPerm, Actions.PermissionsChanged)) break;
                 }

@@ -108,8 +108,13 @@ namespace FileWitness
 
         public string[] NoiseFilePatterns = {
             "~$*", "~*.tmp", "*.tmp", "~WRL*", "~WRD*", "~RF*.TMP", "Thumbs.db", "desktop.ini", "ehthumbs.db",
-            ".~lock.*#", "*.laccdb", "*.ldb", "*.crdownload", "*.partial", "*.part", ".DS_Store", "._*", "*.~*"
+            ".~lock.*#", "*.laccdb", "*.ldb", "*.crdownload", "*.partial", "*.part", ".DS_Store", "._*", "*.~*",
+            "*.tmp.*"    // e.g. WER.0ff94c8b-....tmp.WERInternalMetadata.xml
         };
+        /// <summary>Skip names of exactly 8 hex digits with no extension: Excel saves through such temp files (e.g. 5B2E1A00).</summary>
+        public bool NoiseHexTempNames = true;
+        /// <summary>Skip FileWitness's own file activity (reading its DLLs, its temp files). The self-test turns this off.</summary>
+        public bool IgnoreOwnProcess = true;
         public string[] NoisePathPatterns = {
             "*\\$RECYCLE.BIN*", "*\\System Volume Information*", "*\\DfsrPrivate*", "*\\~snapshot*"
         };
@@ -161,6 +166,50 @@ namespace FileWitness
             return ulong.TryParse(v, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out r) ? r : 0;
         }
 
+        /// <summary>
+        /// Repairs command-line arguments broken by a folder path that ends in a backslash. Windows reads \" as an escaped
+        /// quote, so /path "C:\Shares\HR\" /out C:\Reports arrives as one argument: C:\Shares\HR" /out C:\Reports.
+        /// The part before the quote is kept as the value and the rest is split back into separate arguments.
+        /// </summary>
+        public static string[] FixArgs(string[] args)
+        {
+            var result = new List<string>();
+            foreach (var a in args ?? new string[0])
+            {
+                int q = a.IndexOf('"');
+                if (q < 0) { result.Add(a); continue; }
+                string value = a.Substring(0, q);
+                if (value.Length > 0) result.Add(value);
+                result.AddRange(SplitCommandLine(a.Substring(q + 1)));
+            }
+            return result.ToArray();
+        }
+
+        private static IEnumerable<string> SplitCommandLine(string s)
+        {
+            var sb = new StringBuilder();
+            bool inQ = false, any = false;
+            foreach (char c in s)
+            {
+                if (c == '"') { inQ = !inQ; any = true; continue; }
+                if (char.IsWhiteSpace(c) && !inQ)
+                {
+                    if (any || sb.Length > 0) { yield return sb.ToString(); sb.Length = 0; any = false; }
+                    continue;
+                }
+                sb.Append(c);
+            }
+            if (sb.Length > 0) yield return sb.ToString();
+        }
+
+        /// <summary>True for a name of exactly 8 hex digits and no extension, as Excel uses for its save temp files.</summary>
+        public static bool IsHexTempName(string leaf)
+        {
+            if (leaf == null || leaf.Length != 8) return false;
+            foreach (char c in leaf) if (!Uri.IsHexDigit(c)) return false;
+            return true;
+        }
+
         public static string Leaf(string path)
         {
             if (string.IsNullOrEmpty(path)) return "";
@@ -171,25 +220,66 @@ namespace FileWitness
 
     public static class EventXml
     {
+        /// <summary>The only event fields FileWitness uses. Everything else (AccessList, ResourceAttributes, ...) is dropped
+        /// while parsing, which keeps memory low when hundreds of thousands of events are read.</summary>
+        public static readonly HashSet<string> Fields = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "SubjectUserName", "SubjectDomainName", "SubjectLogonId", "ObjectName", "ObjectType", "HandleId", "AccessMask",
+            "ProcessId", "ProcessName", "OldSd", "NewSd", "IpAddress", "WorkstationName", "TargetLogonId", "LogonType" };
+
+        // Values that repeat in almost every event (user, domain, process, mask...) share one string instance.
+        private static readonly HashSet<string> Pooled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+            "SubjectUserName", "SubjectDomainName", "SubjectLogonId", "ObjectType", "AccessMask", "ProcessId", "ProcessName", "LogonType", "TargetLogonId", "IpAddress", "WorkstationName" };
+        private static readonly Dictionary<string, string> Pool = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        private static string Share(string v)
+        {
+            lock (Pool)
+            {
+                string p;
+                if (Pool.TryGetValue(v, out p)) return p;
+                if (Pool.Count < 200000) Pool[v] = v;
+                return v;
+            }
+        }
+
+        private static readonly XmlReaderSettings Settings = new XmlReaderSettings { IgnoreWhitespace = true, IgnoreComments = true, DtdProcessing = DtdProcessing.Prohibit };
+
+        /// <summary>Parses one event's XML (as EventRecord.ToXml() returns it). Throws XmlException on malformed XML.</summary>
         public static AuditRecord Parse(string xml)
         {
-            var doc = new XmlDocument();
-            doc.LoadXml(xml);
             var r = new AuditRecord();
-            var sys = doc.SelectSingleNode("/*[local-name()='Event']/*[local-name()='System']");
-            if (sys != null)
+            using (var xr = XmlReader.Create(new StringReader(xml), Settings))
             {
-                var id = sys.SelectSingleNode("*[local-name()='EventID']");
-                if (id != null) r.Id = int.Parse(id.InnerText.Trim(), CultureInfo.InvariantCulture);
-                var rec = sys.SelectSingleNode("*[local-name()='EventRecordID']");
-                if (rec != null) r.RecordId = long.Parse(rec.InnerText.Trim(), CultureInfo.InvariantCulture);
-                var tc = sys.SelectSingleNode("*[local-name()='TimeCreated']") as XmlElement;
-                if (tc != null) r.Time = DateTimeOffset.Parse(tc.GetAttribute("SystemTime"), CultureInfo.InvariantCulture).LocalDateTime;
-                var kw = sys.SelectSingleNode("*[local-name()='Keywords']");
-                if (kw != null) r.Failure = (Util.Hex(kw.InnerText) & 0x10000000000000UL) != 0;
+                xr.MoveToContent();
+                while (!xr.EOF)
+                {
+                    if (xr.NodeType == XmlNodeType.Element)
+                    {
+                        switch (xr.LocalName)
+                        {
+                            case "EventID":
+                                r.Id = int.Parse(xr.ReadElementContentAsString().Trim(), CultureInfo.InvariantCulture);
+                                continue;
+                            case "EventRecordID":
+                                r.RecordId = long.Parse(xr.ReadElementContentAsString().Trim(), CultureInfo.InvariantCulture);
+                                continue;
+                            case "Keywords":
+                                r.Failure = (Util.Hex(xr.ReadElementContentAsString()) & 0x10000000000000UL) != 0;
+                                continue;
+                            case "TimeCreated":
+                                var st = xr.GetAttribute("SystemTime");
+                                if (!string.IsNullOrEmpty(st)) r.Time = DateTimeOffset.Parse(st, CultureInfo.InvariantCulture).LocalDateTime;
+                                break;
+                            case "Data":
+                                string name = xr.GetAttribute("Name");
+                                string value = xr.ReadElementContentAsString();
+                                if (name != null && Fields.Contains(name)) r.Data[name] = Pooled.Contains(name) ? Share(value) : value;
+                                continue;
+                        }
+                    }
+                    xr.Read();
+                }
             }
-            foreach (XmlElement d in doc.SelectNodes("//*[local-name()='EventData']/*[local-name()='Data']"))
-                r.Data[d.GetAttribute("Name")] = d.InnerText;
             return r;
         }
     }
@@ -203,7 +293,7 @@ namespace FileWitness
 
         public Classifier(AuditOptions options, IItemStateProvider items) { _o = options; _items = items; }
 
-        private class Logon { public string Ip; public string Ws; }
+        private class Logon { public string Ip; public string Ws; public string Type; }
 
         private static string AccessNames(ulong m)
         {
@@ -229,12 +319,18 @@ namespace FileWitness
         {
             string lid = r.Get("SubjectLogonId");
             Logon lg;
-            string ip = "", ws = "";
-            if (lid.Length > 0 && logons.TryGetValue(lid, out lg)) { ip = lg.Ip; ws = lg.Ws; }
+            string ip = "", ws = "", type = "";
+            if (lid.Length > 0 && logons.TryGetValue(lid, out lg)) { ip = lg.Ip; ws = lg.Ws; type = lg.Type; }
             string procName = r.Get("ProcessName");
             ulong pid = Util.Hex(r.Get("ProcessId"));
             string proc = (pid == 4 || procName.Length == 0 || procName == "-") ? Smb : Util.Leaf(procName);
-            if (ip.Length == 0 && proc != Smb) ip = "Local (on server)";
+            if (proc != Smb)
+            {
+                // A program running on the server itself. In a Remote Desktop session (logon type 10) the logon carries the
+                // RDP client's address: say so, so it isn't read as access over the file share.
+                if (type == "10") ip = ip.Length > 0 ? "On server (RDP from " + ip + ")" : "On server (RDP)";
+                else if (ip.Length == 0 || type == "2" || type == "11") ip = "Local (on server)";
+            }
             return new ActivityRow
             {
                 Time = r.Time, LastTime = r.Time,
@@ -259,7 +355,7 @@ namespace FileWitness
                     if (ip.StartsWith("::ffff:", StringComparison.OrdinalIgnoreCase)) ip = ip.Substring(7);
                     string ws = r.Get("WorkstationName"); if (ws == "-") ws = "";
                     string lid = r.Get("TargetLogonId");
-                    if (lid.Length > 0) logons[lid] = new Logon { Ip = ip, Ws = ws };
+                    if (lid.Length > 0) logons[lid] = new Logon { Ip = ip, Ws = ws, Type = r.Get("LogonType") };
                     continue;
                 }
                 if (r.Id == 4660)
@@ -276,7 +372,9 @@ namespace FileWitness
                 bool noise = IsNoiseAccount(r.Get("SubjectUserName"))
                              || Wildcard.AnyMatch(Util.Leaf(path), _o.NoiseFilePatterns)
                              || Wildcard.AnyMatch(path, _o.NoisePathPatterns)
-                             || Wildcard.AnyMatch(Util.Leaf(r.Get("ProcessName")), _o.NoiseProcesses);
+                             || Wildcard.AnyMatch(Util.Leaf(r.Get("ProcessName")), _o.NoiseProcesses)
+                             || (_o.NoiseHexTempNames && Util.IsHexTempName(Util.Leaf(path)))
+                             || (_o.IgnoreOwnProcess && string.Equals(Util.Leaf(r.Get("ProcessName")), "FileWitness.exe", StringComparison.OrdinalIgnoreCase));
                 if (noise && !_o.IncludeNoise) continue;
 
                 ulong mask = Util.Hex(r.Get("AccessMask"));
@@ -311,7 +409,10 @@ namespace FileWitness
                 switch (row.Action)
                 {
                     case Actions.Deleted:
-                        if (row.Confirmed) row.Details = "Deleted (delete confirmed by event 4660)";
+                        // A confirmed delete of a file that exists again means it was replaced: apps that save with
+                        // ReplaceFile / MoveFileEx(REPLACE_EXISTING) delete the old copy and move a new one into its place.
+                        if (row.Confirmed && st.Exists && !st.IsFolder) { row.Action = Actions.Modified; row.Details = "Saved - replaced by a new copy (old file deleted, file exists now)"; }
+                        else if (row.Confirmed) row.Details = "Deleted (delete confirmed by event 4660)";
                         else if (st.Exists && !st.IsFolder) { row.Action = Actions.Modified; row.Details = "Saved - file replaced by the application (Office-style save)"; }
                         else if (st.Exists) { row.Action = Actions.MovedRenamed; row.Details = "Folder opened with delete access (rename/move attempt)"; }
                         else { row.Action = Actions.MovedRenamed; row.Details = "No longer at this path: moved, renamed, or deleted to Recycle Bin"; }
@@ -348,12 +449,17 @@ namespace FileWitness
         public static List<ActivityRow> Compress(IEnumerable<ActivityRow> rows, int windowSeconds)
         {
             var result = new List<ActivityRow>();
-            var open = new Dictionary<string, ActivityRow>(StringComparer.OrdinalIgnoreCase);
+            // per user+action+path, the open row of each client (usually just one)
+            var open = new Dictionary<string, List<ActivityRow>>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in rows.OrderBy(x => x.Time))
             {
                 string key = r.User + "|" + r.Action + "|" + r.Path;
-                ActivityRow cur;
-                if (open.TryGetValue(key, out cur) && (r.Time - cur.LastTime).TotalSeconds <= windowSeconds)
+                List<ActivityRow> list;
+                if (!open.TryGetValue(key, out list)) open[key] = list = new List<ActivityRow>(1);
+                ActivityRow cur = null;
+                for (int i = list.Count - 1; i >= 0; i--)
+                    if ((r.Time - list[i].LastTime).TotalSeconds <= windowSeconds && SameClient(list[i], r)) { cur = list[i]; break; }
+                if (cur != null)
                 {
                     cur.Count += r.Count;
                     if (r.LastTime > cur.LastTime) cur.LastTime = r.LastTime;
@@ -363,9 +469,18 @@ namespace FileWitness
                 }
                 var copy = r.Clone();
                 result.Add(copy);
-                open[key] = copy;
+                list.RemoveAll(x => (r.Time - x.LastTime).TotalSeconds > windowSeconds);   // closed rows
+                list.Add(copy);
             }
             return result;
+        }
+
+        // Rows only merge when they don't come from two different known clients (blank = unknown, merges with anything)
+        private static bool SameClient(ActivityRow a, ActivityRow b)
+        {
+            if (a.Ip.Length > 0 && b.Ip.Length > 0 && !string.Equals(a.Ip, b.Ip, StringComparison.OrdinalIgnoreCase)) return false;
+            if (a.Workstation.Length > 0 && b.Workstation.Length > 0 && !string.Equals(a.Workstation, b.Workstation, StringComparison.OrdinalIgnoreCase)) return false;
+            return true;
         }
 
         public static List<ActivityRow> Filter(IEnumerable<ActivityRow> rows, AuditOptions o)
@@ -374,16 +489,25 @@ namespace FileWitness
             if (!string.IsNullOrWhiteSpace(o.UserFilter))
             {
                 string f = o.UserFilter.Trim();
-                if (!f.Contains("*") && !f.Contains("?")) f = "*" + f + "*";
-                q = q.Where(r => Wildcard.IsMatch(r.User, f));
+                if (f.Contains("*") || f.Contains("?")) q = q.Where(r => Wildcard.IsMatch(r.User, f));
+                else if (f.Contains("\\")) q = q.Where(r => string.Equals(r.User, f, StringComparison.OrdinalIgnoreCase));   // DOMAIN\user: that account only
+                else q = q.Where(r => r.User.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0);                              // part of a name
             }
             if (!string.IsNullOrWhiteSpace(o.PathFilter))
             {
                 string f = o.PathFilter.Trim();
-                if (!f.Contains("*") && !f.Contains("?")) f = f.TrimEnd('\\') + "*";
-                q = q.Where(r => Wildcard.IsMatch(r.Path, f));
+                if (f.Contains("*") || f.Contains("?")) q = q.Where(r => Wildcard.IsMatch(r.Path, f));
+                else
+                {
+                    // a folder or file: the item itself and everything under it, never a sibling that only starts the same (HR vs HR2)
+                    f = f.TrimEnd('\\');
+                    string under = f + "\\";
+                    q = q.Where(r => string.Equals(r.Path, f, StringComparison.OrdinalIgnoreCase) || r.Path.StartsWith(under, StringComparison.OrdinalIgnoreCase));
+                }
             }
             if (o.ActionFilter != null && o.ActionFilter.Count > 0) q = q.Where(r => o.ActionFilter.Contains(r.Action));
+            // Saved history keeps folder browsing so that reports can include it; hide it unless asked for
+            if (!o.IncludeFolderBrowse) q = q.Where(r => r.Action != Actions.FolderBrowsed && r.Action != Actions.FolderChanged);
             return q.ToList();
         }
     }
@@ -521,6 +645,56 @@ namespace FileWitness
                     Workstation = f[7], Process = f[8], Count = Math.Max(1, c), Details = f[10]
                 };
             }
+        }
+    }
+
+    /// <summary>The collector task's state, from `schtasks /Query /TN name /FO CSV /V /NH`.</summary>
+    public class TaskState
+    {
+        public string NextRun = "", Status = "", LastRun = "", LastResult = "";
+
+        /// <summary>Reads the CSV by column position (HostName, TaskName, Next Run Time, Status, Logon Mode, Last Run Time,
+        /// Last Result, ...), which stays the same on every Windows language, unlike the field names of /FO LIST.</summary>
+        public static TaskState Parse(string csv)
+        {
+            foreach (var line in (csv ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var f = ReportWriter.ParseCsvLine(line.Trim());
+                if (f.Count < 7) continue;
+                return new TaskState { NextRun = f[2].Trim(), Status = f[3].Trim(), LastRun = f[5].Trim(), LastResult = f[6].Trim() };
+            }
+            return null;
+        }
+
+        /// <summary>0 = success; 267009 (0x41301) = running now; 267011 (0x41303) = has not run yet.</summary>
+        public bool ResultOk
+        {
+            get { return LastResult.Length == 0 || LastResult == "0" || LastResult == "267009" || LastResult == "267011"; }
+        }
+    }
+
+    /// <summary>Decisions about the collector's saved position in the Security log.</summary>
+    public static class CollectorState
+    {
+        /// <summary>True when the log was cleared since the last run: its newest record ID is below the one saved,
+        /// so record IDs restarted and the saved ID would skip every new event.</summary>
+        public static bool LogWasCleared(long savedRecordId, long? newestRecordId)
+        {
+            return savedRecordId > 0 && newestRecordId.HasValue && newestRecordId.Value < savedRecordId;
+        }
+
+        /// <summary>How far behind "now" each collection stops. Windows writes the 4660 that confirms a delete just after
+        /// the 4663, so a batch cut at "now" could save a fresh delete without its confirmation and classify it differently
+        /// from a live read of the same events. Events newer than this are left for the next run.</summary>
+        public static readonly TimeSpan HoldBack = TimeSpan.FromMinutes(2);
+
+        public static DateTime BatchEnd(DateTime now) { return now - HoldBack; }
+
+        /// <summary>True when the oldest event still in the log is newer than the last collection,
+        /// so some events were overwritten (or cleared) before they could be saved.</summary>
+        public static bool EventsLost(DateTime? lastCollected, DateTime? oldestEvent)
+        {
+            return lastCollected.HasValue && oldestEvent.HasValue && oldestEvent.Value > lastCollected.Value;
         }
     }
 

@@ -21,6 +21,7 @@ namespace FileWitness
         private TextBox _log;
         private readonly List<Control> _busyDisable = new List<Control>();
         private int _busyCount;
+        private readonly List<string> _running = new List<string>();
         private bool _statusLoading;
 
         // dashboard
@@ -46,7 +47,7 @@ namespace FileWitness
         private TextBox _userFilter, _pathFilter;
         private CheckBox _inclFolders, _inclNoise;
         private ListBox _recentReports;
-        private Label _logAge, _noReports;
+        private Label _logAge, _noReports, _noiseHint;
 
         // setup
         private FolderList _folders;
@@ -342,10 +343,8 @@ namespace FileWitness
             {
                 var chip = new Pill(a + "  " + all[a].ToString("N0")) { Dot = Theme.ActionColor(a), Tag = a };
                 chip.AutoSizePill();
-                if (_hiddenActions.Contains(a)) chip.ForeColor = Theme.Muted;
+                chip.Dimmed = _hiddenActions.Contains(a);
                 chip.Selected = false;
-                bool hidden = _hiddenActions.Contains(a);
-                chip.Paint += (s, e) => { if (hidden) using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) e.Graphics.FillRectangle(b, ((Control)s).ClientRectangle); };
                 chip.Click += (s, e) => { var k = (string)((Pill)s).Tag; if (!_hiddenActions.Remove(k)) _hiddenActions.Add(k); ApplyDashboard(); };
                 _chipFlow.Controls.Add(chip);
             }
@@ -432,8 +431,8 @@ namespace FileWitness
             _srcLive = new Pill("Security log (recent)") { Selected = true };
             _srcArchive = new Pill("Saved history");
             var srcGroup = new List<Pill> { _srcLive, _srcArchive };
-            _srcLive.Click += (s, e) => SelectOne(srcGroup, _srcLive);
-            _srcArchive.Click += (s, e) => SelectOne(srcGroup, _srcArchive);
+            _srcLive.Click += (s, e) => { SelectOne(srcGroup, _srcLive); UpdateSourceOptions(); };
+            _srcArchive.Click += (s, e) => { SelectOne(srcGroup, _srcArchive); UpdateSourceOptions(); };
             _logAge = Hint("", 360);
             row("Read from", Flow(Theme.Panel, _srcLive, _srcArchive, _logAge));
 
@@ -446,7 +445,9 @@ namespace FileWitness
 
             _inclFolders = Check("Include folder browsing", false);
             _inclNoise = Check("Include temp files and system accounts", false);
-            row("Options", Flow(Theme.Panel, _inclFolders, _inclNoise));
+            _noiseHint = Hint("Saved history doesn't keep temp files or system accounts.", 300);
+            _noiseHint.Visible = false;
+            row("Options", Flow(Theme.Panel, _inclFolders, _inclNoise, _noiseHint));
 
             var buttons = Flow(Theme.Panel, Btn("Generate report", true, (s, e) => GenerateReport()), Btn("Open reports folder", false, (s, e) => OpenFolder(ReportsFolder()), false));
             buttons.Margin = new Padding(0, Theme.Px(16), 0, 0);
@@ -466,6 +467,14 @@ namespace FileWitness
             root.Controls.Add(recent, 1, 0);
             UpdateRange();
             return root;
+        }
+
+        private void UpdateSourceOptions()
+        {
+            bool archive = _srcArchive.Selected;
+            _inclNoise.Enabled = !archive;
+            if (archive) _inclNoise.Checked = false;
+            _noiseHint.Visible = archive;
         }
 
         private void DrawReportItem(object sender, DrawItemEventArgs e)
@@ -711,6 +720,17 @@ namespace FileWitness
             }
             if (!_demo)
             {
+                // Setup starts with what the server has now, not with the defaults
+                var folders = saved.ToList();
+                Task.Factory.StartNew(() => AuditSetup.ReadCurrent(folders)).ContinueWith(t =>
+                {
+                    if (t.IsFaulted || IsDisposed) return;
+                    var c = t.Result;
+                    _auditReads.Checked = c.AuditReads;
+                    _auditFailures.Checked = c.AuditFailures;
+                    _installCollector.Checked = c.InstallCollector || folders.Count == 0;
+                    _logSize.Value = Math.Max(_logSize.Minimum, Math.Min(_logSize.Maximum, c.LogSizeMB));
+                }, TaskScheduler.FromCurrentSynchronizationContext());
                 Task.Factory.StartNew(() => SecurityLogReader.OldestEventTime()).ContinueWith(t =>
                 {
                     var oldest = t.IsFaulted ? null : t.Result;
@@ -737,15 +757,23 @@ namespace FileWitness
         private void RunBusy(string label, Action<Action<string>> work, Action onSuccess)
         {
             _busyCount++;
+            _running.Add(label);
             foreach (var c in _busyDisable) c.Enabled = false;
             _statusLabel.Text = label + "...";
             _progress.Visible = true;
             UseWaitCursor = true;
             Log(label + "...");
-            Task.Factory.StartNew(() => work(Log)).ContinueWith(t =>
+            Action<string> progress = text =>
+            {
+                Log(text);
+                // show reading progress ("... 120,000 file events") next to the task name
+                if (text.TrimStart().StartsWith("...") || text.StartsWith("Reading")) SetStatusLater(label + "  -  " + text.Trim().TrimStart('.', ' '));
+            };
+            Task.Factory.StartNew(() => work(progress)).ContinueWith(t =>
             {
                 if (IsDisposed) return;
                 _busyCount = Math.Max(0, _busyCount - 1);
+                _running.Remove(label);
                 bool idle = _busyCount == 0;
                 if (idle)
                 {
@@ -764,8 +792,16 @@ namespace FileWitness
                 {
                     if (idle) _statusLabel.Text = "Ready";
                     if (onSuccess != null) onSuccess();
+                    // another task is still running: say so instead of leaving this task's text behind
+                    if (!idle && _running.Count > 0) _statusLabel.Text = _running[_running.Count - 1] + "...";
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void SetStatusLater(string text)
+        {
+            if (IsDisposed || Disposing) return;
+            try { BeginInvoke(new Action(() => { if (_busyCount > 0) _statusLabel.Text = text; })); } catch (InvalidOperationException) { }
         }
 
         private string PickFolder()
