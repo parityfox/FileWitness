@@ -662,6 +662,13 @@ namespace FileWitness
             return savedRecordId > 0 && newestRecordId.HasValue && newestRecordId.Value < savedRecordId;
         }
 
+        /// <summary>How far behind "now" each collection stops. Windows writes the 4660 that confirms a delete just after
+        /// the 4663, so a batch cut at "now" could save a fresh delete without its confirmation and classify it differently
+        /// from a live read of the same events. Events newer than this are left for the next run.</summary>
+        public static readonly TimeSpan HoldBack = TimeSpan.FromMinutes(2);
+
+        public static DateTime BatchEnd(DateTime now) { return now - HoldBack; }
+
         /// <summary>True when the oldest event still in the log is newer than the last collection,
         /// so some events were overwritten (or cleared) before they could be saved.</summary>
         public static bool EventsLost(DateTime? lastCollected, DateTime? oldestEvent)
