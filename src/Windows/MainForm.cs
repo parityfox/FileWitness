@@ -720,6 +720,17 @@ namespace FileWitness
             }
             if (!_demo)
             {
+                // Setup starts with what the server has now, not with the defaults
+                var folders = saved.ToList();
+                Task.Factory.StartNew(() => AuditSetup.ReadCurrent(folders)).ContinueWith(t =>
+                {
+                    if (t.IsFaulted || IsDisposed) return;
+                    var c = t.Result;
+                    _auditReads.Checked = c.AuditReads;
+                    _auditFailures.Checked = c.AuditFailures;
+                    _installCollector.Checked = c.InstallCollector || folders.Count == 0;
+                    _logSize.Value = Math.Max(_logSize.Minimum, Math.Min(_logSize.Maximum, c.LogSizeMB));
+                }, TaskScheduler.FromCurrentSynchronizationContext());
                 Task.Factory.StartNew(() => SecurityLogReader.OldestEventTime()).ContinueWith(t =>
                 {
                     var oldest = t.IsFaulted ? null : t.Result;
