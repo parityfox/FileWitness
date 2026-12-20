@@ -434,6 +434,39 @@ namespace FileWitness
             return cur;
         }
 
+        /// <summary>
+        /// The nearest parent folder that has an explicit audit rule this inherited rule could come from, or null when no
+        /// parent has one any more (a left-over inherited copy, e.g. after a drive-wide rule was removed at the top only).
+        /// </summary>
+        public static string InheritedFrom(string folder, FileSystemAuditRule rule)
+        {
+            try
+            {
+                for (var dir = Directory.GetParent(folder.TrimEnd('\\')); dir != null; dir = dir.Parent)
+                {
+                    foreach (FileSystemAuditRule p in dir.GetAccessControl(AccessControlSections.Audit).GetAuditRules(true, false, typeof(SecurityIdentifier)))
+                        if (p.IdentityReference.Equals(rule.IdentityReference) && (p.AuditFlags & rule.AuditFlags) != 0 &&
+                            (p.FileSystemRights & rule.FileSystemRights) != 0 && (p.InheritanceFlags & InheritanceFlags.ContainerInherit) != 0)
+                            return dir.FullName;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// <summary>One audit rule as text, saying where an inherited one comes from. level: 0 ok, 1 warning.</summary>
+        public static string DescribeRule(string folder, FileSystemAuditRule r, ICollection<string> audited, out int level)
+        {
+            level = 0;
+            string text = r.FileSystemRights + " [" + r.AuditFlags + "]";
+            if (!r.IsInherited) return text;
+            string from = InheritedFrom(folder, r);
+            if (from == null) { level = 1; return text + " (inherited, but no parent folder has this rule any more - a left-over; remove auditing and enable it again to clean it up)"; }
+            bool listed = audited.Any(a => string.Equals(a.TrimEnd('\\'), from.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase));
+            if (!listed) { level = 1; return text + " (inherited from " + from + ", which is not in the audited list: everything under it is being logged)"; }
+            return text + " (inherited from " + from + ")";
+        }
+
         /// <summary>The collector task's state, or null when it is not installed.</summary>
         public static TaskState CollectorTask()
         {
@@ -444,6 +477,7 @@ namespace FileWitness
 
         public static string Status(IEnumerable<string> folders)
         {
+            var folderList = folders.ToList();
             var sb = new StringBuilder();
             sb.AppendLine("Server: " + Environment.MachineName);
             sb.AppendLine("Audit policy  " + PolicySetting(FileSystemGuid));
@@ -483,7 +517,8 @@ namespace FileWitness
                     {
                         string name;
                         try { name = r.IdentityReference.Translate(typeof(NTAccount)).Value; } catch { name = r.IdentityReference.Value; }
-                        sb.AppendLine(string.Format("    {0,-24} {1} [{2}]{3}", name, r.FileSystemRights, r.AuditFlags, r.IsInherited ? " (inherited)" : ""));
+                        int lvl;
+                        sb.AppendLine(string.Format("    {0,-24} {1}", name, DescribeRule(folder, r, folderList, out lvl)));
                     }
                 }
                 catch (Exception ex) { sb.AppendLine("    [!] " + ex.Message); }
@@ -504,6 +539,7 @@ namespace FileWitness
     {
         public static List<StatusEntry> Run(IEnumerable<string> folders)
         {
+            var folderList = folders.ToList();
             var list = new List<StatusEntry>();
             foreach (var pair in new[] { new[] { AuditSetup.FileSystemGuid, "Audit policy: File System" }, new[] { AuditSetup.LogonGuid, "Audit policy: Logon" } })
             {
@@ -539,7 +575,12 @@ namespace FileWitness
                     var sec = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Audit);
                     var rules = sec.GetAuditRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAuditRule>().ToList();
                     if (rules.Count == 0) list.Add(new StatusEntry(2, folder, "No audit rules - nothing in this folder is being logged"));
-                    else list.Add(new StatusEntry(0, folder, string.Join("; ", rules.Select(r => r.FileSystemRights + " [" + r.AuditFlags + "]" + (r.IsInherited ? " (inherited)" : "")))));
+                    else
+                    {
+                        int worst = 0;
+                        var parts = rules.Select(r => { int l; var t = AuditSetup.DescribeRule(folder, r, folderList, out l); worst = Math.Max(worst, l); return t; }).ToList();
+                        list.Add(new StatusEntry(worst, folder, string.Join("; ", parts)));
+                    }
                 }
                 catch (Exception ex) { list.Add(new StatusEntry(2, folder, ex.Message)); }
             }
