@@ -397,6 +397,43 @@ namespace FileWitness
             log("Audit policy and Security log size were left as they are.");
         }
 
+        /// <summary>
+        /// The settings this server has now, for the Setup page: what FileWitness's rule on the audited folders covers
+        /// (reads, access-denied attempts), the Security log size and whether the collector task is installed.
+        /// </summary>
+        public static SetupOptions ReadCurrent(IEnumerable<string> folders)
+        {
+            var cur = new SetupOptions { AuditReads = false, AuditFailures = false, InstallCollector = CollectorTask() != null };
+            bool found = false;
+            foreach (var f in folders)
+            {
+                try
+                {
+                    if (!Directory.Exists(f)) continue;
+                    var sec = new DirectoryInfo(f).GetAccessControl(AccessControlSections.Audit);
+                    foreach (FileSystemAuditRule r in sec.GetAuditRules(true, true, typeof(SecurityIdentifier)))
+                    {
+                        if (!Everyone.Equals(r.IdentityReference) || (r.FileSystemRights & BaseRights) == 0) continue;
+                        found = true;
+                        if ((r.FileSystemRights & FileSystemRights.ReadData) != 0) cur.AuditReads = true;
+                        if ((r.AuditFlags & AuditFlags.Failure) != 0) cur.AuditFailures = true;
+                    }
+                }
+                catch { }
+            }
+            if (!found) { cur.AuditReads = true; cur.AuditFailures = false; }   // nothing set up yet: keep the defaults
+            try
+            {
+                using (var cfg = new EventLogConfiguration("Security"))
+                {
+                    long mb = cfg.MaximumSizeInBytes / 1048576;
+                    if (mb > 0) cur.LogSizeMB = (int)Math.Max(512, Math.Min(65536, mb));
+                }
+            }
+            catch { }
+            return cur;
+        }
+
         /// <summary>The collector task's state, or null when it is not installed.</summary>
         public static TaskState CollectorTask()
         {
