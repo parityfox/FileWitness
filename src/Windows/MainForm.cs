@@ -21,6 +21,7 @@ namespace FileWitness
         private TextBox _log;
         private readonly List<Control> _busyDisable = new List<Control>();
         private int _busyCount;
+        private readonly List<string> _running = new List<string>();
         private bool _statusLoading;
 
         // dashboard
@@ -745,6 +746,7 @@ namespace FileWitness
         private void RunBusy(string label, Action<Action<string>> work, Action onSuccess)
         {
             _busyCount++;
+            _running.Add(label);
             foreach (var c in _busyDisable) c.Enabled = false;
             _statusLabel.Text = label + "...";
             _progress.Visible = true;
@@ -760,6 +762,7 @@ namespace FileWitness
             {
                 if (IsDisposed) return;
                 _busyCount = Math.Max(0, _busyCount - 1);
+                _running.Remove(label);
                 bool idle = _busyCount == 0;
                 if (idle)
                 {
@@ -778,6 +781,8 @@ namespace FileWitness
                 {
                     if (idle) _statusLabel.Text = "Ready";
                     if (onSuccess != null) onSuccess();
+                    // another task is still running: say so instead of leaving this task's text behind
+                    if (!idle && _running.Count > 0) _statusLabel.Text = _running[_running.Count - 1] + "...";
                 }
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
