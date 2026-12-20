@@ -342,10 +342,8 @@ namespace FileWitness
             {
                 var chip = new Pill(a + "  " + all[a].ToString("N0")) { Dot = Theme.ActionColor(a), Tag = a };
                 chip.AutoSizePill();
-                if (_hiddenActions.Contains(a)) chip.ForeColor = Theme.Muted;
+                chip.Dimmed = _hiddenActions.Contains(a);
                 chip.Selected = false;
-                bool hidden = _hiddenActions.Contains(a);
-                chip.Paint += (s, e) => { if (hidden) using (var b = new SolidBrush(Color.FromArgb(150, 255, 255, 255))) e.Graphics.FillRectangle(b, ((Control)s).ClientRectangle); };
                 chip.Click += (s, e) => { var k = (string)((Pill)s).Tag; if (!_hiddenActions.Remove(k)) _hiddenActions.Add(k); ApplyDashboard(); };
                 _chipFlow.Controls.Add(chip);
             }
