@@ -276,6 +276,26 @@ namespace FileWitness
             FlatAppearance.MouseDownBackColor = primary ? Color.FromArgb(24, 60, 156) : Color.FromArgb(214, 225, 250);
             Margin = new Padding(Theme.Px(4));
         }
+
+        /// <summary>A disabled flat button looked exactly like an enabled one; give it clearly faded colours.</summary>
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            if (Enabled)
+            {
+                BackColor = Primary ? Theme.Accent : Color.White;
+                ForeColor = Primary ? Color.White : Theme.Ink;
+                FlatAppearance.BorderColor = Primary ? Theme.Accent : Color.FromArgb(208, 213, 221);
+                Cursor = Cursors.Hand;
+            }
+            else
+            {
+                BackColor = Primary ? Color.FromArgb(171, 190, 232) : Theme.Bg;
+                ForeColor = Primary ? Color.FromArgb(240, 244, 252) : Theme.Muted;
+                FlatAppearance.BorderColor = Primary ? Color.FromArgb(171, 190, 232) : Theme.Line;
+                Cursor = Cursors.Default;
+            }
+            base.OnEnabledChanged(e);
+        }
     }
 
     /// <summary>Horizontal bar list ("Most active users", "Most touched files").</summary>
