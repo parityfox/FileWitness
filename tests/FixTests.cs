@@ -117,6 +117,14 @@ static class FixTests
         Check(string.Join("|", fb) == "/path|D:\\Shares\\HR|/out|C:\\My Reports|/open", "quoted value with spaces after it", string.Join("|", fb));
         Check(string.Join("|", Util.FixArgs(new[] { "/path", "D:\\Shares\\HR", "/user", "jdoe" })) == "/path|D:\\Shares\\HR|/user|jdoe", "normal arguments unchanged");
 
+        Console.WriteLine("#10 Saves that replace the file are not reported as deletes");
+        var pref = @"C:\Users\a\AppData\Local\Microsoft\Edge\User Data\Default\Preferences";
+        var rep = Run(new Items { Map = { { pref, new ItemState { Exists = true, LastWrite = t0 } } } }, new AuditOptions(),
+            Acc("amy", pref, t0, 0x10000, "0x50"), Del("0x50", t0.AddMilliseconds(5)));
+        Check(rep.Count == 1 && rep[0].Action == Actions.Modified && rep[0].Details.Contains("replaced"), "confirmed delete, file exists now -> Modified (replaced)", rep.Count > 0 ? rep[0].Action + " / " + rep[0].Details : "no rows");
+        var gone = Run(new Items(), new AuditOptions(), Acc("amy", @"D:\S\old.txt", t0, 0x10000, "0x51"), Del("0x51", t0.AddMilliseconds(5)));
+        Check(gone.Count == 1 && gone[0].Action == Actions.Deleted, "confirmed delete, file gone -> Deleted");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
