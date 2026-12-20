@@ -2,8 +2,8 @@
 1 24 "app.manifest"
 32512 ICON "app.ico"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,0,1,0
+PRODUCTVERSION 1,0,1,0
 FILEOS 0x4L
 FILETYPE 0x1L
 BEGIN
@@ -14,11 +14,11 @@ BEGIN
       VALUE "CompanyName", "Parityfox Services LLP"
       VALUE "FileDescription", "FileWitness - file server activity auditing"
       VALUE "LegalCopyright", "Copyright (C) 2026 Parityfox Services LLP"
-      VALUE "FileVersion", "1.0.0.0"
+      VALUE "FileVersion", "1.0.1.0"
       VALUE "InternalName", "FileWitness.exe"
       VALUE "OriginalFilename", "FileWitness.exe"
       VALUE "ProductName", "FileWitness"
-      VALUE "ProductVersion", "1.0.0.0"
+      VALUE "ProductVersion", "1.0.1.0"
     END
   END
   BLOCK "VarFileInfo"

@@ -2,7 +2,7 @@
 
 *Built by **Parityfox Services LLP***
 
-**Version:** 1.0.0  |  **Date:** 2026-11-28
+**Version:** 1.0.1  |  **Date:** 2026-12-20
 
 ## Summary
 
