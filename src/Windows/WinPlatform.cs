@@ -807,7 +807,8 @@ namespace FileWitness
                 {
                     System.Threading.Thread.Sleep(attempt == 0 ? 2000 : 1500);
                     var records = SecurityLogReader.Read(start, DateTime.Now.AddSeconds(5), 1, s => { });
-                    rows = Activity.Compress(new Classifier(new AuditOptions(), new FileSystemItemStateProvider()).Classify(records), 120)
+                    // the test's own file operations run inside FileWitness.exe, so don't skip them as our own activity
+                    rows = Activity.Compress(new Classifier(new AuditOptions { IgnoreOwnProcess = false }, new FileSystemItemStateProvider()).Classify(records), 120)
                         .Where(r => r.Path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (has(fRead, Actions.Opened) && has(fDel, Actions.Deleted) && has(fRen, Actions.MovedRenamed) && has(fPerm, Actions.PermissionsChanged)) break;
                 }
