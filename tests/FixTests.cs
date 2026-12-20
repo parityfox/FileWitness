@@ -131,6 +131,20 @@ static class FixTests
         var whole = Run(new Items(), new AuditOptions(), Acc("amy", @"D:\S\gone.txt", t0, 0x10000, "0x60"), Del("0x60", t0.AddMilliseconds(3)));
         Check(split[0].Action != whole[0].Action, "(why: without its 4660 the same delete is classified differently: " + split[0].Action + " vs " + whole[0].Action + ")");
 
+        Console.WriteLine("#15 Noise: own activity, WER and Excel temp files");
+        var noise = Run(new Items(), new AuditOptions(),
+            Acc("amy", @"C:\Windows\System32\imm32.dll", t0, 0x1, "0x70", "0x1", "0x1a2c", @"C:\Program Files\FileWitness\FileWitness.exe"),
+            Acc("amy", @"C:\ProgramData\Microsoft\Windows\WER\Temp\WER.0ff94c8b-aa4f.tmp.WERInternalMetadata.xml", t0, 0x2, "0x71"),
+            Acc("amy", @"D:\S\5B2E1A00", t0, 0x2, "0x72"),
+            Acc("amy", @"D:\S\Budget.xlsx", t0, 0x1, "0x73"),
+            Acc("amy", @"D:\S\CAFEBABE.txt", t0, 0x1, "0x74"), Acc("amy", @"D:\S\Facebook", t0, 0x1, "0x75"));
+        Check(noise.Count == 3 && noise.Any(r => r.Path.EndsWith("Budget.xlsx")) && noise.Any(r => r.Path.EndsWith("CAFEBABE.txt")) && noise.Any(r => r.Path.EndsWith("Facebook")),
+              "own process, WER.*.tmp.* and 8-hex temp skipped; real files (incl. hex-looking names with an extension or non-hex) kept",
+              string.Join(", ", noise.Select(r => Util.Leaf(r.Path))));
+        Check(Run(new Items(), new AuditOptions { IncludeNoise = true }, Acc("amy", @"D:\S\5B2E1A00", t0, 0x2, "0x76")).Count == 1, "'Include temp files' shows them");
+        Check(Run(new Items(), new AuditOptions { IgnoreOwnProcess = false },
+            Acc("amy", @"D:\S\selftest.txt", t0, 0x1, "0x77", "0x1", "0x1a2c", @"C:\Program Files\FileWitness\FileWitness.exe")).Count == 1, "self-test sees its own operations");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;

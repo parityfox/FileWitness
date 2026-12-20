@@ -108,8 +108,13 @@ namespace FileWitness
 
         public string[] NoiseFilePatterns = {
             "~$*", "~*.tmp", "*.tmp", "~WRL*", "~WRD*", "~RF*.TMP", "Thumbs.db", "desktop.ini", "ehthumbs.db",
-            ".~lock.*#", "*.laccdb", "*.ldb", "*.crdownload", "*.partial", "*.part", ".DS_Store", "._*", "*.~*"
+            ".~lock.*#", "*.laccdb", "*.ldb", "*.crdownload", "*.partial", "*.part", ".DS_Store", "._*", "*.~*",
+            "*.tmp.*"    // e.g. WER.0ff94c8b-....tmp.WERInternalMetadata.xml
         };
+        /// <summary>Skip names of exactly 8 hex digits with no extension: Excel saves through such temp files (e.g. 5B2E1A00).</summary>
+        public bool NoiseHexTempNames = true;
+        /// <summary>Skip FileWitness's own file activity (reading its DLLs, its temp files). The self-test turns this off.</summary>
+        public bool IgnoreOwnProcess = true;
         public string[] NoisePathPatterns = {
             "*\\$RECYCLE.BIN*", "*\\System Volume Information*", "*\\DfsrPrivate*", "*\\~snapshot*"
         };
@@ -195,6 +200,14 @@ namespace FileWitness
                 sb.Append(c);
             }
             if (sb.Length > 0) yield return sb.ToString();
+        }
+
+        /// <summary>True for a name of exactly 8 hex digits and no extension, as Excel uses for its save temp files.</summary>
+        public static bool IsHexTempName(string leaf)
+        {
+            if (leaf == null || leaf.Length != 8) return false;
+            foreach (char c in leaf) if (!Uri.IsHexDigit(c)) return false;
+            return true;
         }
 
         public static string Leaf(string path)
@@ -353,7 +366,9 @@ namespace FileWitness
                 bool noise = IsNoiseAccount(r.Get("SubjectUserName"))
                              || Wildcard.AnyMatch(Util.Leaf(path), _o.NoiseFilePatterns)
                              || Wildcard.AnyMatch(path, _o.NoisePathPatterns)
-                             || Wildcard.AnyMatch(Util.Leaf(r.Get("ProcessName")), _o.NoiseProcesses);
+                             || Wildcard.AnyMatch(Util.Leaf(r.Get("ProcessName")), _o.NoiseProcesses)
+                             || (_o.NoiseHexTempNames && Util.IsHexTempName(Util.Leaf(path)))
+                             || (_o.IgnoreOwnProcess && string.Equals(Util.Leaf(r.Get("ProcessName")), "FileWitness.exe", StringComparison.OrdinalIgnoreCase));
                 if (noise && !_o.IncludeNoise) continue;
 
                 ulong mask = Util.Hex(r.Get("AccessMask"));
