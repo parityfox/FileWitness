@@ -388,7 +388,10 @@ namespace FileWitness
                 switch (row.Action)
                 {
                     case Actions.Deleted:
-                        if (row.Confirmed) row.Details = "Deleted (delete confirmed by event 4660)";
+                        // A confirmed delete of a file that exists again means it was replaced: apps that save with
+                        // ReplaceFile / MoveFileEx(REPLACE_EXISTING) delete the old copy and move a new one into its place.
+                        if (row.Confirmed && st.Exists && !st.IsFolder) { row.Action = Actions.Modified; row.Details = "Saved - replaced by a new copy (old file deleted, file exists now)"; }
+                        else if (row.Confirmed) row.Details = "Deleted (delete confirmed by event 4660)";
                         else if (st.Exists && !st.IsFolder) { row.Action = Actions.Modified; row.Details = "Saved - file replaced by the application (Office-style save)"; }
                         else if (st.Exists) { row.Action = Actions.MovedRenamed; row.Details = "Folder opened with delete access (rename/move attempt)"; }
                         else { row.Action = Actions.MovedRenamed; row.Details = "No longer at this path: moved, renamed, or deleted to Recycle Bin"; }
