@@ -656,8 +656,9 @@ namespace FileWitness
             }
             else if (CollectorState.EventsLost(lastCollected, SecurityLogReader.OldestEventTime()))
                 log("[!] The Security log no longer reaches back to the last run: events in between were overwritten before they could be saved. Increase the log size on the Setup page.");
-            DateTime to = DateTime.Now;
+            DateTime to = CollectorState.BatchEnd(DateTime.Now);   // complete 4663 + 4660 pairs only; the rest waits for the next run
             var records = SecurityLogReader.Read(from, to, 72, log, lastRecord);
+            records.RemoveAll(r => r.Time > to);
             long max = lastRecord;
             foreach (var r in records) if (r.Id != 4624 && r.RecordId > max) max = r.RecordId;
             // Folder browsing is kept so that saved-history reports can include it; readers filter it out by default.

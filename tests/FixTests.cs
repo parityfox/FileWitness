@@ -125,6 +125,12 @@ static class FixTests
         var gone = Run(new Items(), new AuditOptions(), Acc("amy", @"D:\S\old.txt", t0, 0x10000, "0x51"), Del("0x51", t0.AddMilliseconds(5)));
         Check(gone.Count == 1 && gone[0].Action == Actions.Deleted, "confirmed delete, file gone -> Deleted");
 
+        Console.WriteLine("#11 Collection batches end before 'now'");
+        Check(CollectorState.BatchEnd(t0) == t0.AddMinutes(-2), "batch ends 2 minutes back, so delete confirmations are complete");
+        var split = Run(new Items(), new AuditOptions(), Acc("amy", @"D:\S\gone.txt", t0, 0x10000, "0x60"));
+        var whole = Run(new Items(), new AuditOptions(), Acc("amy", @"D:\S\gone.txt", t0, 0x10000, "0x60"), Del("0x60", t0.AddMilliseconds(3)));
+        Check(split[0].Action != whole[0].Action, "(why: without its 4660 the same delete is classified differently: " + split[0].Action + " vs " + whole[0].Action + ")");
+
         Console.WriteLine();
         Console.WriteLine(fail == 0 ? "ALL " + pass + " FIX TESTS PASSED" : fail + " FIX TEST(S) FAILED, " + pass + " passed");
         return fail == 0 ? 0 : 1;
