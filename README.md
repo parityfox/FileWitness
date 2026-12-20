@@ -109,13 +109,15 @@ FileWitness.exe /collect          (this is what the scheduled task runs)
 FileWitness.exe /?
 ```
 
+`/path` matches that folder or file and everything under it (`D:\Shares\HR` does not include `D:\Shares\HR2`); use a wildcard such as `D:\Shares\HR*` to match by prefix. `/user` with a domain (`CONTOSO\jdoe`) matches that account only; a bare name matches part of a name.
+
 ## What the actions mean
 
 | Action | Meaning |
 |---|---|
 | **Opened** | The file's content was read |
 | **Opened for edit** | The file was opened with write access. The user may not have saved anything |
-| **Modified** | There is evidence the file was saved: its modified time matches, or Office's save-by-replace pattern appeared |
+| **Modified** | There is evidence the file was saved: its modified time matches, Office's save-by-replace pattern appeared, or the file was replaced by a new copy |
 | **Deleted** | Windows confirmed the deletion (event 4660) |
 | **Moved/Renamed** | The file is no longer at that path. This includes moving it to the Recycle Bin |
 | **Permissions changed** | The NTFS permissions changed. The old and new values are shown in SDDL format |

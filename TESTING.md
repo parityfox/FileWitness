@@ -9,6 +9,7 @@
 | Test suite | What it covers | Result |
 |---|---|---|
 | Engine tests (`tests/EngineTests.cs`) | Event parsing, every action rule, noise filters, client IP lookup, merging repeated events, filters, CSV history archive, HTML/JSON escaping, performance with 200,000 events | **57 / 57 passed** |
+| Fix tests (`tests/FixTests.cs`) | Regression tests for issues #1-#17 found on a real Windows Server 2025: cleared-log detection, lean event parsing, folder and user filters, merging by client, task state on any language, command-line repair, replaced files, batch end, noise rules, RDP sessions | **37 / 37 passed** |
 | Scenario test (`tests/Harness.cs`) | About 700 realistic events across 5 users and 12 files: Office saves, renames, deletes, permission changes, access denied | **16 / 16 passed** |
 | IE11 compatibility (`tests/ie11_check.js`) | The report's script parses as ES5 and avoids CSS and JavaScript features that IE11 lacks | **passed** |
 | Browser tests (`tests/report_browser_test.py`) | Every report feature in headless Chrome, malicious file names, an empty report, a 100,000-row report | **42 / 42 passed** |
@@ -34,6 +35,10 @@ To run everything: `tests/run-all.sh`. It needs Linux with Mono, Xvfb, Node and 
 | 12 | Status and other actions were blocked while the dashboard was loading | Clicking Status during a load showed nothing | Several operations can now run at once |
 | 13 | The `auditpol` / `schtasks` output read could deadlock and had no timeout | Rare hang | Standard error is read in the background, with a 60-second timeout |
 | 14 | "Saved history" with no history yet produced an empty report | Confusing | Shows a clear message telling you to turn on *Keep history* |
+
+## Issues found on a real server (December 2026)
+
+Testing on Windows Server 2025 (a domain controller with about 45,000 file events an hour) found the problems tracked as GitHub issues #1-#17. All are fixed except #11, which is improved (collection batches now end two minutes back) and should be re-checked on the server. The parts that only Windows can run (data-folder permissions, audit rules, task state, Setup reading the current settings, logon filtering) need a check with `/selftest` and the steps below.
 
 ## What this environment cannot test
 
